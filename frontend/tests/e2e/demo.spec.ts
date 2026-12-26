@@ -21,6 +21,6 @@ test("a visitor opens the demo with one click and every screen has something to 
   }
   expect(problems).toEqual([]);
   await page.goto("/live");
-  await expect(page.getByText("Connected")).toBeVisible();
+  await expect(page.locator("#main").getByText("Connected")).toBeVisible();
   await expect(page.getByText(/acct_demo_live/).first()).toBeVisible({ timeout: 60_000 });
 });

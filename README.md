@@ -3,6 +3,8 @@
 A multi-tenant security platform for banks, NBFCs and fintechs. Five engines watch sign-ins, leaked credentials, APIs, payments and
 software; the Intelligence Hub joins their findings into one case that a team can investigate, contain, close and report.
 
+**[Open the live demo](https://cybershield-ai-x30g.onrender.com)** (made-up data) · [What is built and what is not](docs/status.md)
+
 | Engine | What it does |
 |---|---|
 | BankShield | Scores sign-ins: brute force, password spraying, impossible travel, session hijack |
@@ -38,6 +40,8 @@ A platform admin can only be made from the command line: `docker compose run --r
 
 `infra/demo` holds the whole platform in one container of about 200 MB of memory, filled with made-up data. Anyone can enter with one click;
 sign-up, uploads, scans, integrations and settings are switched off. It keeps nothing: every start is fresh. It is for showing the product, not for real data.
+
+It runs at <https://cybershield-ai-x30g.onrender.com> on Render's free plan, which sleeps after 15 quiet minutes. The first visit after that takes a minute or two.
 
 ```bash
 docker build -f infra/demo/Dockerfile -t cybershield-demo .

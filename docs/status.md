@@ -1,20 +1,18 @@
 # What is built and what is not
 
-As of 26 December 2026. **Done** means its definition of done was seen working on the build machine. **In progress** means it is
-built, but part of the proof needs something outside the code: a GitHub repository, an AWS account, a customer's identity provider or a lawyer.
+As of 26 December 2026. **Done** means its definition of done was seen working, here or in the GitHub checks. **In progress** means
+it is built, but part of the proof needs something outside the code: an AWS account, a customer's identity provider or a lawyer.
 
 - Requirements: 42 of 46 done
-- Tracker tasks: 59 of 70 done
+- Tracker tasks: 61 of 70 done
 - All 19 screens, the notification engine, 26 planned tables and 48 planned API entries are in place
 
 ## Not finished
 
 | Task | What is missing |
 |---|---|
-| TASK-001 Initialize Monorepo & Git Hooks | Built. The CI workflows pass their syntax check and the same checks pass here; they first run when a GitHub repo is added. |
 | TASK-038 Hardened Scanner Worker Container (Trivy & Bandit) | Built and hardened. Self-scan: 6 High findings sit inside the Trivy program itself and need a newer Trivy release. |
-| TASK-057 Playwright Full End-to-End Regression Suite | All journeys pass in Chromium. Firefox is set up in CI but has not run yet. |
-| TASK-058 Staging OWASP ZAP DAST, Bandit & Trivy Audit | Done on the local stack: ZAP 0 failures on 187 API addresses, Bandit clean, backend and agent images clean. Open: 6 High inside Trivy, a rescan of the web image after its 16 High findings were patched, and the run on staging. |
+| TASK-058 Staging OWASP ZAP DAST, Bandit & Trivy Audit | Done on the local stack: ZAP 0 failures on 187 API addresses, Bandit clean. On GitHub: Semgrep clean, no High finding with an available fix in the web, backend and agent images. Open: 6 High inside the Trivy program itself, and the run on staging. |
 | TASK-061 Backup PITR Restoration & Hash-Chain Drill | Local restore to the exact moment passes. The Amazon RDS drill script is ready and needs an AWS account. |
 | TASK-062 Legal Counsel Review: DPDPA 2023 & CERT-In 2022 | Needs your legal counsel. A 13-point checklist is ready in docs/security-and-compliance.md. |
 | TASK-063 Provision AWS Terraform Production Stack (ap-south-1) | Terraform is valid and its tests pass. Not applied: needs an AWS account, a budget and the legal review. |
