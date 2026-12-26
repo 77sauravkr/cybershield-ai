@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 from weakref import WeakKeyDictionary
 
-from sqlalchemy import event, text
+from sqlalchemy import String, bindparam, event, func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.orm import Session
 
@@ -25,7 +25,7 @@ _KEYS = {
     "lookup_email": "app.lookup_email",
     "platform": "app.platform_scope",
 }
-_SET = text("SELECT " + ", ".join(f"set_config('{name}', :{key}, true)" for key, name in _KEYS.items()))
+_SET = select(*(func.set_config(name, bindparam(key, type_=String), True) for key, name in _KEYS.items()))
 
 
 def get_engine() -> AsyncEngine:

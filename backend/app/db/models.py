@@ -76,9 +76,9 @@ def flag(default: bool = False) -> Any:
 def js(empty: str = "{}", null: bool = False) -> Any:
     if null:
         return Column(JSONB(none_as_null=True), nullable=True)
-    return Column(
-        JSONB, nullable=False, default=dict if empty == "{}" else list, server_default=text(f"'{empty}'::jsonb")
-    )
+    if empty == "{}":
+        return Column(JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb"))
+    return Column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
 
 
 def num(default: int = 0) -> Any:
