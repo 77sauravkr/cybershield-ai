@@ -1,0 +1,30 @@
+{
+  "model_name": "bankshield-iforest",
+  "version": "v1.0.0",
+  "algorithm": "isolation_forest",
+  "features": [
+    "failed_logins_15m",
+    "failed_logins_24h",
+    "geodesic_velocity_kmh",
+    "is_unseen_device_30d",
+    "is_unseen_asn_30d",
+    "is_unseen_country_30d",
+    "device_account_fanout_1h",
+    "ip_account_fanout_10m",
+    "ip_reputation_score",
+    "mfa_missing",
+    "hour_sin",
+    "hour_cos",
+    "is_night"
+  ],
+  "metrics": {
+    "pr_auc": 0.9984,
+    "roc_auc": 1.0,
+    "recall_at_fpr_1pct": 1.0,
+    "recall_at_fpr_2pct": 1.0,
+    "inference_p95_ms": 0.15,
+    "calibrated_mean_normal": 0.056,
+    "calibrated_mean_anomaly": 0.835
+  },
+  "training_data_note": "Synthetic sign-in telemetry only (seed 11). Time-ordered 70/15/15 split."
+}

@@ -1,0 +1,73 @@
+{
+  "model_name": "fraudsense-iforest-gbdt",
+  "version": "v1.0.0",
+  "algorithm": "isolation_forest+xgboost",
+  "features": [
+    "log_amount",
+    "amount_zscore_user_30d",
+    "amount_mad_ratio_30d",
+    "tx_velocity_1h",
+    "tx_velocity_24h",
+    "tx_amount_sum_24h_ratio",
+    "beneficiary_age_log_hours",
+    "beneficiary_age_missing",
+    "beneficiary_fan_in_24h",
+    "near_threshold_count_2h",
+    "days_since_last_tx",
+    "history_count_log",
+    "channel_rarity",
+    "hour_sin",
+    "hour_cos",
+    "is_night",
+    "is_weekend",
+    "recent_bankshield_max_risk_6h"
+  ],
+  "metrics": {
+    "pr_auc": 0.993,
+    "roc_auc": 0.9993,
+    "recall_at_fpr_1pct": 0.9857,
+    "recall_at_fpr_2pct": 0.9911,
+    "operating_point": {
+      "threshold": 70,
+      "precision": 0.9871,
+      "recall": 0.5464,
+      "f1": 0.7034,
+      "flagged": 310
+    },
+    "inference_p95_ms": 0.59,
+    "flag_rate_by_scenario": {
+      "normal": 0.0,
+      "mule_fan_in": 0.457,
+      "structuring": 0.7,
+      "account_takeover": 0.96,
+      "dormant_reactivation": 0.249
+    },
+    "candidate_comparison": {
+      "isolation_forest": {
+        "pr_auc": 0.8946,
+        "roc_auc": 0.9905,
+        "recall_at_fpr_1pct": 0.7625,
+        "recall_at_fpr_2pct": 0.8661
+      },
+      "local_outlier_factor": {
+        "pr_auc": 0.8717,
+        "roc_auc": 0.9798,
+        "recall_at_fpr_1pct": 0.8286,
+        "recall_at_fpr_2pct": 0.8786
+      },
+      "random_forest": {
+        "pr_auc": 0.9948,
+        "roc_auc": 0.9988,
+        "recall_at_fpr_1pct": 0.9982,
+        "recall_at_fpr_2pct": 0.9982
+      },
+      "xgboost": {
+        "pr_auc": 0.9977,
+        "roc_auc": 0.9999,
+        "recall_at_fpr_1pct": 1.0,
+        "recall_at_fpr_2pct": 1.0
+      }
+    }
+  },
+  "training_data_note": "Synthetic transactions only (seed 7, about 2% injected anomalies). Time-ordered 70/15/15 split. Real tenants need shadow-mode calibration before alerting."
+}

@@ -1,0 +1,15 @@
+.env
+*.pem
+__pycache__/
+.venv/
+node_modules/
+dist/
+var/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.tsbuildinfo
+playwright-report/
+test-results/
+.terraform/
+*.tfstate*

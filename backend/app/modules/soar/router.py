@@ -1,0 +1,142 @@
+"""Containment actions. One person asks, a different person approves, and only then is the customer's system called."""
+
+import json
+import uuid
+from datetime import timedelta
+from typing import Annotated, Any, Literal
+
+import httpcore
+import httpx
+from fastapi import APIRouter, Query
+from pydantic import Field
+from sqlalchemy import select
+
+from app.core.audit import audit
+from app.core.context import envelope, utcnow
+from app.core.deps import Allow, TenantDb
+from app.core.exceptions import ApiError, forbidden, invalid, not_found
+from app.core.pagination import paginate
+from app.core.privacy_filter import find_violation
+from app.core.ssrf_guard import SsrfBlocked
+from app.db.models import Incident, IncidentEvidence, Integration, SoarAction
+from app.db.session import db_session
+from app.modules.auth.schemas import Strict
+from app.modules.notifications.delivery import post_webhook
+from app.modules.notifications.service import notify_roles
+
+router = APIRouter(prefix="/api/v1/soar", tags=["soar"])
+PLAYBOOKS = {
+    "revoke_sessions": ("End all sessions of an account", "account"), "disable_account": ("Disable an account", "account"),
+    "force_password_reset": ("Force a password reset", "account"), "block_ip": ("Block an address at the edge", "ip"),
+    "hold_transfers": ("Hold transfers from an account for review", "account"), "rotate_api_key": ("Rotate an API key", "key id"),
+}  # fmt: skip
+TTL_HOURS = 4
+
+
+class ActionIn(Strict):
+    incident_id: uuid.UUID
+    integration_id: uuid.UUID
+    playbook: str
+    target_ref: str = Field(min_length=2, max_length=255)
+    justification: str = Field(min_length=20, max_length=2000)
+
+
+class DecisionIn(Strict):
+    decision: Literal["approve", "reject"]
+    note: str = Field(default="", max_length=1000)
+
+
+def view(a: SoarAction) -> dict[str, Any]:
+    return {"id": str(a.id), "incident_id": str(a.incident_id), "integration_id": str(a.integration_id) if a.integration_id else None, "playbook": a.playbook, "playbook_label": PLAYBOOKS[a.playbook][0], "target_ref": a.target_ref, "justification": a.justification, "status": a.status, "requested_by": str(a.requested_by), "decided_by": str(a.decided_by) if a.decided_by else None, "decided_at": a.decided_at, "executed_at": a.executed_at, "result": a.result_json, "expires_at": a.expires_at, "created_at": a.created_at}  # fmt: skip
+
+
+@router.get("/playbooks")
+async def playbooks(_: Allow("incidents:read")):
+    return envelope([{"code": k, "label": v[0], "target": v[1]} for k, v in PLAYBOOKS.items()])
+
+
+@router.get("/actions")
+async def listing(_: Allow("incidents:read"), db: TenantDb, incident_id: uuid.UUID | None = None, status: str | None = None, cursor: str | None = None, limit: Annotated[int, Query(ge=1, le=100)] = 25):  # fmt: skip
+    stmt = select(SoarAction)
+    if incident_id:
+        stmt = stmt.where(SoarAction.incident_id == incident_id)
+    if status:
+        stmt = stmt.where(SoarAction.status == status)
+    rows, page = await paginate(db, stmt, SoarAction.created_at, SoarAction.id, cursor, limit)
+    return envelope([view(r) for r in rows], page)
+
+
+@router.post("/actions", status_code=201)
+async def request(body: ActionIn, p: Allow("soar:request"), db: TenantDb):
+    if body.playbook not in PLAYBOOKS:
+        raise invalid("Unknown playbook.", field="playbook")
+    if find_violation(f"{body.target_ref} {body.justification}"):
+        raise ApiError(422, "PII_PCI_DATA_PROHIBITED", "Do not include card numbers.")
+    if PLAYBOOKS[body.playbook][1] == "ip":
+        import ipaddress
+
+        try:
+            address = ipaddress.ip_address(body.target_ref)
+        except ValueError as exc:
+            raise invalid("Enter one IP address.", field="target_ref") from exc
+        if address.is_loopback or address.is_unspecified or address.is_multicast:
+            raise invalid("This address cannot be blocked.", field="target_ref")
+    incident, sink = await db.get(Incident, body.incident_id), await db.get(Integration, body.integration_id)
+    if incident is None:
+        raise not_found("Incident")
+    if incident.status == "closed":
+        raise ApiError(400, "INVALID_STATE_TRANSITION", "Reopen the case before asking for containment.")
+    if sink is None or sink.kind != "soar" or sink.status in ("deleted", "disabled"):
+        raise invalid("Choose a connected containment webhook.", field="integration_id")
+    row = SoarAction(id=uuid.uuid4(), organization_id=p.org_id, requested_by=p.user_id, status="pending_approval", expires_at=utcnow() + timedelta(hours=TTL_HOURS), **body.model_dump())  # fmt: skip
+    db.add(row)
+    db.add(IncidentEvidence(organization_id=p.org_id, incident_id=incident.id, evidence_type="containment", title=f"Requested: {PLAYBOOKS[body.playbook][0]} ({body.target_ref})"[:200], description=body.justification, added_by=p.user_id, metadata_json={"action_id": str(row.id)}))  # fmt: skip
+    await db.flush()
+    await audit(db, "soar.action.requested", "soar_action", row.id, **p.actor, details={"playbook": body.playbook, "target": body.target_ref, "incident": incident.incident_number})  # fmt: skip
+    await db.commit()
+    await notify_roles(p.org_id, ["security_lead", "org_owner"], severity="high", source_type="soar_action", source_id=row.id, title=f"Approval needed: {PLAYBOOKS[body.playbook][0]}", deep_link=f"/incidents/{incident.id}", forced=True)  # fmt: skip
+    return envelope(view(row))
+
+
+@router.post("/actions/{action_id}/decision")
+async def decide(action_id: uuid.UUID, body: DecisionIn, p: Allow("soar:approve"), db: TenantDb):
+    row = await db.get(SoarAction, action_id, with_for_update=True)
+    if row is None:
+        raise not_found("Action")
+    if row.status != "pending_approval":
+        raise ApiError(409, "ALREADY_DECIDED", f"This request is already {row.status.replace('_', ' ')}.")
+    if row.expires_at < utcnow():
+        row.status = "expired"
+        await db.commit()
+        raise ApiError(409, "APPROVAL_EXPIRED", "This request has expired. Ask for it again if it is still needed.")
+    if row.requested_by == p.user_id:
+        raise forbidden("A different person must approve this action.", "FOUR_EYES_REQUIRED")
+    row.status, row.decided_by, row.decided_at = "approved" if body.decision == "approve" else "rejected", p.user_id, utcnow()  # fmt: skip
+    row.result_json = {"note": body.note}
+    await audit(db, f"soar.action.{row.status}", "soar_action", row.id, **p.actor, details={"playbook": row.playbook, "target": row.target_ref, "note": body.note})  # fmt: skip
+    await db.commit()  # the approval is on record before anything outside is touched
+    if row.status == "approved":
+        await execute(p.org_id, row.id)
+    async with db_session(org_id=p.org_id) as fresh:
+        return envelope(view(await fresh.get(SoarAction, action_id)))
+
+
+async def execute(org_id: uuid.UUID, action_id: uuid.UUID) -> None:
+    async with db_session(org_id=org_id) as db:
+        row = await db.get(SoarAction, action_id, with_for_update=True)
+        if row.status != "approved":
+            return
+        sink = await db.get(Integration, row.integration_id)
+        error = None
+        try:
+            if sink.status in ("deleted", "disabled"):
+                raise SsrfBlocked("the integration is switched off")
+            # `idempotency_key` lets the receiver ignore a repeat; we never retry an action by ourselves.
+            code = await post_webhook(sink, {"type": "containment_action", "idempotency_key": str(row.id), "action": row.playbook, "target_ref": row.target_ref, "incident_id": str(row.incident_id), "approved_at": row.decided_at.isoformat()})  # fmt: skip
+            error = f"HTTP {code}" if code >= 300 else None
+        except (SsrfBlocked, httpx.HTTPError, httpcore.NetworkError, httpcore.TimeoutException, OSError) as exc:
+            error = f"{type(exc).__name__}: {exc}"[:200]
+        row.status, row.executed_at = "executed" if error is None else "failed", utcnow()
+        row.result_json = json.loads(json.dumps({**row.result_json, "error": error}))
+        db.add(IncidentEvidence(organization_id=org_id, incident_id=row.incident_id, evidence_type="containment", title=f"{'Done' if error is None else 'Failed'}: {PLAYBOOKS[row.playbook][0]} ({row.target_ref})"[:200], description=error, metadata_json={"action_id": str(row.id)}))  # fmt: skip
+        await audit(db, f"soar.action.{row.status}", "soar_action", row.id, org_id=org_id, actor_type="system", details={"error": error})  # fmt: skip
