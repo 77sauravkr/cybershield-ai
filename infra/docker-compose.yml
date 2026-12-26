@@ -1,5 +1,6 @@
 # The whole platform on one machine: cp .env.example .env && docker compose up -d --build
-# App http://localhost:8080 · email inbox http://localhost:8025 · object storage console http://localhost:9001
+# App http://localhost:8080 · email inbox http://localhost:8025
+# Files are kept in the app-data volume. docker-compose.minio.yml keeps them in an S3-compatible server instead.
 name: cybershield
 
 x-backend: &backend
@@ -14,7 +15,6 @@ x-backend: &backend
   depends_on: &ready
     migrate: { condition: service_completed_successfully }
     redis: { condition: service_healthy }
-    minio-setup: { condition: service_completed_successfully }
 
 services:
   postgres:
@@ -29,19 +29,6 @@ services:
     volumes: [redis-data:/data]
     ports: ["127.0.0.1:6379:6379"]
     healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 3s, retries: 30 }
-  minio:
-    # The last free release from MinIO itself. Local use only: AWS uses S3. Set MINIO_IMAGE to use another build.
-    image: ${MINIO_IMAGE:-quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z}
-    command: ["server", "/data", "--console-address", ":9001"]
-    environment: { MINIO_ROOT_USER: minio-local, MINIO_ROOT_PASSWORD: CHANGE_ME_LOCAL }
-    volumes: [minio-data:/data]
-    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
-    healthcheck: { test: ["CMD", "mc", "ready", "local"], interval: 3s, retries: 30 }
-  minio-setup:
-    <<: *backend
-    restart: "no"
-    command: ["python", "-m", "app.cli", "buckets"]
-    depends_on: { minio: { condition: service_healthy } }
   mailpit:
     image: axllent/mailpit:v1.27
     ports: ["127.0.0.1:8025:8025"]
@@ -87,4 +74,4 @@ services:
     ports: ["127.0.0.1:8080:8080"]
     depends_on: { api: { condition: service_healthy } }
 
-volumes: { pg-data: {}, redis-data: {}, minio-data: {}, app-data: {} }
+volumes: { pg-data: {}, redis-data: {}, app-data: {} }

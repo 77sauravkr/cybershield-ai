@@ -26,4 +26,4 @@
 | WCAG 2.2 AA | No violation that axe can find, on every screen at three sizes. The main screens also pass a keyboard-only test. Axe cannot find everything; a person with a screen reader should also try it |
 | Restore | Correct to the moment, on a small local database |
 
-**Not run here:** the GitHub workflows themselves, Semgrep, Firefox, MinIO, and anything on AWS.
+Semgrep and Firefox run in the GitHub workflows. **Not run anywhere yet:** MinIO and anything on AWS.

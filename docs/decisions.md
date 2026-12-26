@@ -22,7 +22,7 @@ Choices made while building, where the blueprint left a question open or contrad
 | 16 | Amazon ECS's own blue/green deployment, 10 minutes of watching, automatic return on errors | No extra deployment service to run | Medium |
 | 17 | Terraform creates passwords as write-only values | They never appear in the state file or a plan | None needed |
 | 18 | Evidence files are locked: 180 days, and in production not even an administrator can delete them | CERT-In asks for 180 days of logs. Check this with counsel, because it also delays erasure | Setting, before the first upload |
-| 19 | Docker Compose keeps MinIO's last free release | MinIO stopped publishing free images. `MINIO_IMAGE` or any S3-compatible server can replace it. AWS uses S3 | Setting |
+| 19 | Docker Compose keeps files in a volume; MinIO is optional | MinIO no longer offers free images, so a fresh clone could not start. `docker-compose.minio.yml` adds it with your own `MINIO_IMAGE`. AWS uses S3 | Setting |
 | 20 | mypy runs with some checks switched off (see `backend/pyproject.toml`) | Full strict mode would need type stubs that some libraries lack. Tighten over time | Small steps |
 
 Tables beyond the blueprint's 26: user_tokens, audit_chain_heads, suppression_rules, report_schedules, kev_catalog, vuln_advisories, threat_indicators,

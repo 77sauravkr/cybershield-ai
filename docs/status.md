@@ -28,7 +28,7 @@ Other limits to know about:
 - **The models learned from synthetic data only.** Their accuracy on a real bank's data is unknown. Retrain and compare before relying on them ([models](models.md)).
 - **LeakWatch shows demo data until a breach feed is licensed** (DEC-04).
 - **No outside penetration test has been done.** The scans here were run by the same party that wrote the code.
-- Files were kept on local disk in the Docker run here, because the MinIO image could not be downloaded.
+- Docker Compose keeps files in a Docker volume. The MinIO option (`docker-compose.minio.yml`) has not been run, because MinIO no longer offers free images.
 - NVD, Amazon SES, PagerDuty and a real language model were not contacted.
 
 ## Requirements and proof
