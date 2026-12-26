@@ -1,0 +1,9 @@
+**/.git
+**/node_modules
+**/dist
+**/.venv
+**/var
+**/tests
+**/__pycache__
+**/.env
+infra/terraform

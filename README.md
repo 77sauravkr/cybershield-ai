@@ -34,6 +34,16 @@ Optional extras: `--profile search` starts OpenSearch (also set `OPENSEARCH_ENAB
 
 A platform admin can only be made from the command line: `docker compose run --rm migrate python -m app.cli make-admin you@example.com`.
 
+## Public demo
+
+`infra/demo` holds the whole platform in one container of about 200 MB of memory, filled with made-up data. Anyone can enter with one click;
+sign-up, uploads, scans, integrations and settings are switched off. It keeps nothing: every start is fresh. It is for showing the product, not for real data.
+
+```bash
+docker build -f infra/demo/Dockerfile -t cybershield-demo .
+docker run --rm -p 10000:10000 cybershield-demo      # http://localhost:10000
+```
+
 ## Develop without Docker
 
 You need PostgreSQL 16, Redis 7, Python 3.13 with [uv](https://docs.astral.sh/uv/), and Node 22.

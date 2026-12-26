@@ -1,5 +1,8 @@
 /** The one way the app talks to the server. The access token lives in memory only; the refresh token is an HttpOnly cookie. */
 
+/** Set only when the public demo is built. Visitors then enter without an account. */
+export const DEMO = import.meta.env.VITE_DEMO === "1";
+
 export interface FieldIssue { field: string; issue: string; suggestions?: string[] }
 export interface Page { cursor: string | null; has_more: boolean; limit?: number; total?: number }
 export interface Reply<T> { data: T; page?: Page }

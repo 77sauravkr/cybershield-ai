@@ -7,6 +7,7 @@ import { setZone } from "@/components/format";
 import { Dialog, IconButton } from "@/components/ui/controls";
 import { useAct, useApi } from "@/hooks/useApi";
 import { useLiveStream } from "@/hooks/useLiveStream";
+import { DEMO } from "@/services/api";
 import { can, useSession } from "@/stores/session";
 import { useStream } from "@/stores/stream";
 import { useUi } from "@/stores/ui";
@@ -169,6 +170,7 @@ export function AppShell() {
       </aside>
       {ui.drawer && <Dialog side title={<Logo />} onClose={() => ui.setDrawer(false)}><SidebarNav compact={false} /></Dialog>}
       <div className="flex min-w-0 flex-1 flex-col">
+        {DEMO && <p className="border-b border-line bg-elevated px-4 py-1.5 text-center text-xs text-muted">Shared demo with made-up data. It resets often, and some actions are switched off.</p>}
         <TopHeader showStream={search} />
         <main id="main" ref={main} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto p-4 outline-none sm:p-6">
           <div className="mx-auto max-w-[1500px]"><Outlet /></div>

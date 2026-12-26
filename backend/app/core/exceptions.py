@@ -41,7 +41,7 @@ def invalid(message: str, code: str = "VALIDATION_ERROR", field: str | None = No
     return ApiError(422, code, message, [{"field": field, "issue": message}] if field else [])
 
 
-def _body(code: str, message: str, details: list[dict[str, Any]]) -> dict[str, Any]:
+def error_body(code: str, message: str, details: list[dict[str, Any]]) -> dict[str, Any]:
     return {"data": None, "meta": meta(), "error": {"code": code, "message": message, "details": details}}
 
 
@@ -58,7 +58,7 @@ _HTTP_CODES = {
 def install_handlers(app: FastAPI) -> None:
     @app.exception_handler(ApiError)
     async def _api(_: Request, exc: ApiError) -> JSONResponse:
-        return JSONResponse(_body(exc.code, exc.message, exc.details), exc.status, exc.headers)
+        return JSONResponse(error_body(exc.code, exc.message, exc.details), exc.status, exc.headers)
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -66,20 +66,20 @@ def install_handlers(app: FastAPI) -> None:
         details = [
             {"field": ".".join(str(p) for p in e["loc"] if p != "body"), "issue": e["msg"]} for e in exc.errors()
         ]
-        return JSONResponse(_body("VALIDATION_ERROR", "Some fields are not valid.", details[:50]), 422)
+        return JSONResponse(error_body("VALIDATION_ERROR", "Some fields are not valid.", details[:50]), 422)
 
     @app.exception_handler(StarletteHTTPException)
     async def _http(_: Request, exc: StarletteHTTPException) -> JSONResponse:
-        return JSONResponse(_body(_HTTP_CODES.get(exc.status_code, "HTTP_ERROR"), str(exc.detail), []), exc.status_code)
+        return JSONResponse(error_body(_HTTP_CODES.get(exc.status_code, "HTTP_ERROR"), str(exc.detail), []), exc.status_code)
 
     @app.exception_handler(DataError)
     async def _bad_value(_: Request, __: DataError) -> JSONResponse:
         # The database refused a value the schema let through, such as a NUL byte or a number out of range.
-        return JSONResponse(_body("VALIDATION_ERROR", "A value contains characters or numbers that cannot be stored.", []), 422)
+        return JSONResponse(error_body("VALIDATION_ERROR", "A value contains characters or numbers that cannot be stored.", []), 422)
 
     @app.exception_handler(Exception)
     async def _unhandled(_: Request, exc: Exception) -> JSONResponse:
         log.exception("unhandled_error", exc_info=exc)
         if is_outage(exc):
-            return JSONResponse(_body("SERVICE_UNAVAILABLE", "The service is briefly unavailable. Try again in a few seconds.", []), 503, {"Retry-After": "5"})
-        return JSONResponse(_body("INTERNAL_ERROR", "Something went wrong on our side.", []), 500)
+            return JSONResponse(error_body("SERVICE_UNAVAILABLE", "The service is briefly unavailable. Try again in a few seconds.", []), 503, {"Retry-After": "5"})
+        return JSONResponse(error_body("INTERNAL_ERROR", "Something went wrong on our side.", []), 500)

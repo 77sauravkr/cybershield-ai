@@ -6,7 +6,7 @@ import { Button, Dialog, Input, LinkButton, Select, Tabs } from "@/components/ui
 import { RiskBadge } from "@/components/ui/status";
 import { FormError } from "@/features/auth/AuthCard";
 import { useAct, useApi } from "@/hooks/useApi";
-import { post } from "@/services/api";
+import { DEMO, post } from "@/services/api";
 import { useSession } from "@/stores/session";
 
 const ENGINES = [
@@ -36,12 +36,12 @@ export default function LandingPage() {
   const engine = ENGINES.find((e) => e.id === tab)!;
   return (
     <div className="min-h-dvh bg-canvas">
-      <header className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-4 sm:px-6"><Logo /><nav aria-label="Account" className="flex gap-2"><LinkButton to="/login" tone="ghost">Sign in</LinkButton><LinkButton to="/register" tone="primary" className="hidden sm:inline-flex">Start sandbox</LinkButton></nav></header>
+      <header className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-4 sm:px-6"><Logo /><nav aria-label="Account" className="flex gap-2"><LinkButton to="/login" tone={DEMO ? "primary" : "ghost"}>{DEMO ? "Open the demo" : "Sign in"}</LinkButton>{!DEMO && <LinkButton to="/register" tone="primary" className="hidden sm:inline-flex">Start sandbox</LinkButton>}</nav></header>
       <main>
         <section className="mx-auto max-w-6xl px-4 pt-14 pb-12 sm:px-6 sm:pt-20">
           <p className="mb-4 text-4xl font-semibold tracking-tight text-balance sm:text-5xl" role="heading" aria-level={1}>See the breach, the sign-in and the transfer as one case.</p>
           <p className="max-w-2xl text-lg text-muted">CYBERSHIELD AI joins five security engines for banks and fintechs, links their signals, and gives your analysts one place to act.</p>
-          <div className="mt-7 flex flex-wrap gap-3"><LinkButton to="/register" tone="primary">Start sandbox<ArrowRight aria-hidden className="size-4" /></LinkButton><Button onClick={() => setAsking(true)}>Request a demo</Button></div>
+          <div className="mt-7 flex flex-wrap gap-3"><LinkButton to={DEMO ? "/login" : "/register"} tone="primary">{DEMO ? "Open the live demo" : "Start sandbox"}<ArrowRight aria-hidden className="size-4" /></LinkButton><Button onClick={() => setAsking(true)}>Request a demo</Button></div>
         </section>
         <section aria-label="Security engines" className="mx-auto max-w-6xl px-4 sm:px-6">
           <Tabs label="Security engines" value={tab} onChange={setTab} tabs={ENGINES.map((e) => ({ id: e.id, label: e.name }))} />

@@ -3,7 +3,7 @@ import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
 import { Button, Input } from "@/components/ui/controls";
 import { SkeletonBlock } from "@/components/ui/status";
 import { useAct } from "@/hooks/useApi";
-import { post, type SessionTokens } from "@/services/api";
+import { DEMO, post, type SessionTokens } from "@/services/api";
 import { useSession } from "@/stores/session";
 import { AuthCard, FormError, LINK } from "./AuthCard";
 import { PasswordInput } from "./PasswordInput";
@@ -42,10 +42,11 @@ export default function LoginPage() {
     const { redirect_url } = await post<{ redirect_url: string }>("/auth/sso/start", { email: email.trim() });
     location.assign(redirect_url);
   }, { quiet: true });
+  const demo = useAct(async () => finish(await post<SessionTokens>("/auth/demo", {})), { quiet: true });
   const submit = (run: () => void) => (e: FormEvent) => { e.preventDefault(); run(); };
 
   if (status === "loading") return <SkeletonBlock className="mx-auto max-w-md pt-40" />;
-  if (status === "ready" && !login.isPending && !verify.isPending) return <Navigate to={next} replace />;
+  if (status === "ready" && !login.isPending && !verify.isPending && !demo.isPending) return <Navigate to={next} replace />;
   const ssoError = params.get("sso_error");
 
   if (challenge) {
@@ -65,6 +66,17 @@ export default function LoginPage() {
           </div>
           {expired && <button type="button" className={LINK} onClick={() => { setChallenge(null); verify.reset(); }}>Start again</button>}
         </form>
+      </AuthCard>
+    );
+  }
+  if (DEMO) {
+    return (
+      <AuthCard title="Try the live demo">
+        <div className="space-y-4">
+          <p className="text-muted">You enter as the owner of Demo Bank. Every person, payment and attack in it is made up. Other visitors share this workspace, and it resets often, so don't type anything private.</p>
+          <FormError error={demo.error} />
+          <Button tone="primary" className="w-full" busy={demo.isPending} onClick={() => demo.mutate(undefined)}>Open the demo</Button>
+        </div>
       </AuthCard>
     );
   }
