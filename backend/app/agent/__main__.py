@@ -58,7 +58,7 @@ async def run_job(job: dict[str, Any], local: list[str]) -> dict[str, Any]:
         findings, complete, sent = await run_checks(target, report)
     except SsrfBlocked as exc:
         return {"error": f"SSRF_TARGET_BLOCKED: {exc}"}
-    except (ConnectionError, httpcore.NetworkError, httpx.HTTPError) as exc:
+    except (OSError, httpcore.NetworkError, httpx.HTTPError) as exc:
         return {"error": f"The target could not be reached ({type(exc).__name__})."}
     keys = ("vuln_type", "title", "severity", "priority", "remediation", "key", "rule", "owasp", "cvss", "evidence")
     return {
@@ -95,7 +95,7 @@ async def main(once: bool = False) -> None:
             except httpx.HTTPStatusError as exc:
                 log.error("the server refused the request: %s", exc.response.text[:300])
                 wait = min(wait * 2, 300)
-            except httpx.HTTPError as exc:
+            except (httpx.HTTPError, ssl.SSLError) as exc:  # a refused certificate can surface as a bare SSLError
                 log.warning("cannot reach the server: %s", type(exc).__name__)
                 wait = min(wait * 2, 300)
             if once:
