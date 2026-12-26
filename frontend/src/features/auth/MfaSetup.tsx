@@ -17,6 +17,7 @@ export function MfaSetup({ onDone }: { onDone: () => void }) {
   const start = useAct(() => post<Enrolment>("/auth/mfa/enroll"), { quiet: true });
   const tokens = useRef<SessionTokens | null>(null);
   const verify = useAct(async () => { tokens.current = await post<SessionTokens>("/auth/mfa/verify", { totp_code: code }); }, { quiet: true });
+  const enter = useAct(() => accept(tokens.current!), { quiet: true, onSuccess: onDone });
   const uri = start.data?.otpauth_uri;
   useEffect(() => { if (uri && canvas.current) void QRCode.toCanvas(canvas.current, uri, { width: 180, margin: 2 }); }, [uri]);
   if (!start.data) return <div className="space-y-4"><p className="text-muted">You need an authenticator app on your phone, such as Google Authenticator, Microsoft Authenticator or 1Password.</p><FormError error={start.error} /><Button tone="primary" busy={start.isPending} onClick={() => start.mutate(undefined)}>Start setup</Button></div>;
@@ -26,7 +27,8 @@ export function MfaSetup({ onDone }: { onDone: () => void }) {
       <ul className="mono grid grid-cols-2 gap-2 rounded-control border border-line bg-canvas p-3 text-sm">{start.data.backup_codes.map((c) => <li key={c}>{c}</li>)}</ul>
       <CopyButton value={start.data.backup_codes.join("\n")} label="Copy codes" />
       <Checkbox label="I have saved my backup codes" checked={kept} onChange={(e) => setKept(e.target.checked)} />
-      <Button tone="primary" disabled={!kept} onClick={() => void accept(tokens.current!).then(onDone)}>Continue</Button>
+      <FormError error={enter.error} />
+      <Button tone="primary" disabled={!kept} busy={enter.isPending} onClick={() => enter.mutate(undefined)}>Continue</Button>
     </div>
   );
   return (

@@ -38,7 +38,7 @@ export default function AccountPage() {
       <Card title="Where you are signed in" flush action={<ConfirmButton trigger="ghost" title="Sign out everywhere?" label="Sign out everywhere" confirm="Sign out everywhere" onConfirm={() => void signOut(true).then(() => navigate("/login"))}>This ends every session, including this one.</ConfirmButton>}>
         <Loaded query={sessions}>{(rows) => <ul>{rows.map((s) => <li key={s.id} className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3 last:border-0"><MonitorSmartphone aria-hidden className="size-5 text-muted" /><div className="min-w-0 flex-1"><p>{device(s.user_agent)}{s.current && " (this one)"}</p><p className="text-xs text-muted">{s.ip_address ?? "Unknown address"} · active {ago(s.last_active_at)}</p></div>{!s.current && <Button busy={end.isPending && end.variables === s.id} onClick={() => end.mutate(s.id)}>Sign out</Button>}</li>)}</ul>}</Loaded>
       </Card>
-      {off && <TurnOff onClose={() => setOff(false)} onDone={() => { setOff(false); void reload(); }} />}
+      {off && <TurnOff onClose={() => setOff(false)} onDone={() => { setOff(false); void reload().catch(() => undefined); }} />}
     </div>
   );
 }

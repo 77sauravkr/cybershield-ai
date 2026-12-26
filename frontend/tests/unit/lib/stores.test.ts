@@ -60,7 +60,8 @@ describe("session", () => {
     await useSession.getState().switchOrg("o2");
     expect(useSession.getState().me?.organization_id).toBe("o2");
     expect(calls[1].headers.Authorization).toBe("Bearer t2");
-    await useSession.getState().signOut(true).catch(() => {});
+    await useSession.getState().signOut(true); // the server gives no good answer here: signed out on this side, and the person is told
+    expect(useUi.getState().toasts.at(-1)?.text).toMatch(/session may still be open/);
     expect(calls[2].body).toEqual({ revoke_all_sessions: true });
     expect(useSession.getState()).toMatchObject({ status: "anonymous", me: null });
     expect(hasToken()).toBe(false);

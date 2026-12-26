@@ -30,7 +30,7 @@ export default function SettingsPage() {
 
 function useSave(o: Organisation) {
   const reload = useSession((s) => s.reload);
-  return useAct((body: object) => patch(`/organizations/${o.id}`, body), { quiet: true, refresh: [`/organizations/${o.id}`], done: "Settings saved.", onSuccess: () => void reload() });
+  return useAct((body: object) => patch(`/organizations/${o.id}`, body), { quiet: true, refresh: [`/organizations/${o.id}`], done: "Settings saved.", onSuccess: () => void reload().catch(() => undefined) });
 }
 
 function General({ o, manage }: { o: Organisation; manage: boolean }) {

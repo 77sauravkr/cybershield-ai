@@ -1,6 +1,7 @@
 import { create } from "zustand";
-import { get as apiGet, hasToken, post, refreshSession, setToken, whenSignedOut, type SessionTokens } from "@/services/api";
+import { ApiError, get as apiGet, hasToken, post, refreshSession, setToken, whenSignedOut, type SessionTokens } from "@/services/api";
 import type { Me } from "@/types";
+import { toast } from "./ui";
 
 interface SessionState {
   status: "loading" | "anonymous" | "ready" | "offline";
@@ -39,6 +40,8 @@ export const useSession = create<SessionState>((set, get) => ({
   signOut: async (everywhere = false) => {
     try {
       await post("/auth/logout", { revoke_all_sessions: everywhere });
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 401)) toast("error", "The server could not be reached, so your session may still be open there. Sign in again and sign out once more.");
     } finally {
       setToken(null);
       set({ status: "anonymous", me: null });
