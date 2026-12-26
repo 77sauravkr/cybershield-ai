@@ -18,7 +18,7 @@ x-backend: &backend
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:19-alpine
     environment: { POSTGRES_PASSWORD: CHANGE_ME_LOCAL }
     volumes: ["pg-data:/var/lib/postgresql/data", "./postgres-init.sql:/docker-entrypoint-initdb.d/10-roles.sql:ro"]
     ports: ["127.0.0.1:5432:5432"]
