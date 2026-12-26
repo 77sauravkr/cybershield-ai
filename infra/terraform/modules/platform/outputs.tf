@@ -1,0 +1,9 @@
+output "url" { value = "https://${var.domain_name}" }
+output "cluster" { value = module.services.cluster }
+output "repositories" { value = module.services.repositories }
+output "deploy_role_arn" { value = module.services.deploy_role_arn }
+output "job_network" { value = module.services.job_network }
+output "scanner_ip" { value = module.network.scanner_ip }
+output "database_identifier" { value = module.database.identifier }
+output "integrations_secret" { value = aws_secretsmanager_secret.this["integrations"].name }
+output "container_definitions" { value = module.services.container_definitions }

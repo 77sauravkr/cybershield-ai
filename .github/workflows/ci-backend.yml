@@ -1,0 +1,105 @@
+name: Backend checks
+on:
+  pull_request:
+    paths: [backend/**, agent/**, infra/**, scripts/**, .github/workflows/ci-backend.yml]
+  push:
+    branches: [main]
+permissions: { contents: read }
+concurrency: { group: "backend-${{ github.ref }}", cancel-in-progress: true }
+defaults: { run: { working-directory: backend } }
+env:
+  # Scanner images are pinned by digest: a moved tag cannot swap the tool that guards the pipeline.
+  TRIVY: aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+
+jobs:
+  static:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --frozen
+      - run: uv run ruff check . ../scripts
+      - run: uv run mypy app
+      - name: Bandit (fails on medium and above)
+        run: uv run bandit -q -r app ../scripts -ll
+      - name: Semgrep
+        run: uvx semgrep@1.190.0 scan --error --metrics=off --config p/python --config p/owasp-top-ten app
+
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_PASSWORD: CHANGE_ME_LOCAL }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 3s --health-retries 20
+    env: { PGHOST: localhost, PGUSER: postgres, PGPASSWORD: CHANGE_ME_LOCAL }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-noto-core
+      - run: uv sync --frozen
+      - run: ../scripts/test_databases.sh
+      - name: Migrations run both ways; every tenant table is isolated (blocks merge)
+        run: PYTHONPATH=. uv run python ../scripts/check_migrations.py
+        env: { DATABASE_MIGRATION_URL: "postgresql+asyncpg://cybershield_migrator:CHANGE_ME_LOCAL@localhost:5432/cybershield_test" }
+      - name: Tenant isolation, sign-in and role tests (blocks merge)
+        run: uv run pytest -q -n 2 --dist loadfile tests/test_tenancy.py tests/test_auth.py
+      - name: All tests with coverage
+        run: |
+          uv run pytest -q -n 4 --dist loadfile --cov=app --cov-report=xml --cov-report=term
+          uv run coverage report --include 'app/core/*,app/modules/*/service.py' --fail-under=85
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with: { name: backend-coverage, path: backend/coverage.xml }
+
+  models:
+    # Trains nothing. Scores the shipped models on their held-out data and enforces the accuracy and speed gates.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --frozen
+      - run: uv run pytest -q tests/test_models.py
+
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - run: |
+          docker build -t cybershield-backend .
+          docker build -t cybershield-scanner -f Dockerfile.scanner .
+          docker build -t cybershield-agent -f ../agent/Dockerfile ..
+      - name: Known vulnerabilities, secrets and unsafe settings in the code
+        run: docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" "$TRIVY" fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 /repo
+      - name: Known vulnerabilities in the images
+        run: |
+          for image in backend agent; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "cybershield-$image"
+          done
+          # The scanner image carries the Trivy program itself; its own findings are reported but only Trivy can fix them.
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --skip-files usr/local/bin/trivy cybershield-scanner
+
+  terraform:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults: { run: { working-directory: infra/terraform } }
+    container: { image: "hashicorp/terraform:1.17.3", options: "--entrypoint /bin/sh" }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - run: terraform fmt -check -recursive
+      - run: cd modules/platform && terraform init -input=false && terraform test
+      - run: for e in staging production; do (cd environments/$e && terraform init -backend=false -input=false && terraform validate) || exit 1; done

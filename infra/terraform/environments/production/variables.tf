@@ -1,0 +1,29 @@
+variable "domain_name" { type = string }
+variable "route53_zone_id" { type = string }
+variable "email_from" { type = string }
+variable "alarm_emails" {
+  type    = list(string)
+  default = []
+}
+variable "pager_enabled" {
+  type    = bool
+  default = false
+}
+variable "pager_url" {
+  description = "PagerDuty integration address. Pass it as TF_VAR_pager_url, not in a file."
+  type        = string
+  sensitive   = true
+  default     = null
+}
+variable "github_repository" {
+  type    = string
+  default = ""
+}
+variable "create_github_oidc_provider" {
+  type    = bool
+  default = true
+}
+variable "secret_version" {
+  type    = number
+  default = 1
+}

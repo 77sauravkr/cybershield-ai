@@ -1,0 +1,8 @@
+version: 2
+updates:
+  - { package-ecosystem: uv, directory: /backend, schedule: { interval: weekly }, groups: { backend: { update-types: [minor, patch] } } }
+  - { package-ecosystem: npm, directory: /frontend, schedule: { interval: weekly }, groups: { web: { update-types: [minor, patch] } } }
+  - { package-ecosystem: docker, directories: [/backend, /frontend, /agent], schedule: { interval: weekly } }
+  - { package-ecosystem: docker-compose, directory: /infra, schedule: { interval: weekly } }
+  - { package-ecosystem: terraform, directory: /infra/terraform/modules/platform, schedule: { interval: weekly } }
+  - { package-ecosystem: github-actions, directory: /, schedule: { interval: weekly }, groups: { actions: { patterns: ["*"] } } }

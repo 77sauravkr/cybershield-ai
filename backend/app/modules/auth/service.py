@@ -154,7 +154,7 @@ async def start_session(user_id: uuid.UUID, org_id: uuid.UUID | None, user_agent
         db.add(
             UserSession(
                 user_id=user_id, organization_id=org_id, token_family_id=family, refresh_token_hash=sec.sha256_hex(refresh),
-                ip_address=client_ip.get() or "0.0.0.0", user_agent=user_agent[:512], mfa_verified=mfa,  # noqa: S104
+                ip_address=client_ip.get() or "0.0.0.0", user_agent=user_agent[:512], mfa_verified=mfa,  # noqa: S104  # nosec B104 - a stored value, nothing listens here
                 expires_at=utcnow() + timedelta(days=get_settings().refresh_token_expire_days),
             )
         )  # fmt: skip

@@ -30,7 +30,7 @@ def load(data: bytes) -> dict[str, Any]:
         raise ApiError(413, "PAYLOAD_TOO_LARGE", "The specification is larger than 5 MB.")
     try:
         text = data.decode("utf-8-sig")
-        doc = json.loads(text) if text.lstrip().startswith("{") else yaml.load(text, Loader=_Loader)  # noqa: S506 - subclass of SafeLoader
+        doc = json.loads(text) if text.lstrip().startswith("{") else yaml.load(text, Loader=_Loader)  # noqa: S506  # nosec B506 - subclass of SafeLoader
     except json.JSONDecodeError as exc:
         raise bad(f"Invalid JSON at line {exc.lineno}: {exc.msg}.") from exc
     except yaml.YAMLError as exc:

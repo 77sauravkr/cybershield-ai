@@ -54,6 +54,8 @@ dev = [
     "types-pyyaml",
     "httpx-ws>=0.10.0",
     "pytest-xdist>=3.9.0",
+    "pytest-cov>=7.1.0",
+    "hypothesis>=6.179.0",
 ]
 
 [tool.uv]
@@ -66,7 +68,7 @@ target-version = "py312"
 select = ["E", "F", "I", "B", "UP", "S", "ASYNC"]
 ignore = ["B008", "S101", "E501", "S311", "UP042", "ASYNC109", "ASYNC240"]
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["S", "ASYNC", "B"]
+"tests/*" = ["S", "ASYNC", "B", "E402", "E731"]
 "alembic/*" = ["S608"]
 
 [tool.pytest.ini_options]
@@ -85,3 +87,9 @@ check_untyped_defs = false
 # Untyped SQLAlchemy columns and `db.get()` results make these codes noise here. The rest of the checks stay on.
 disable_error_code = ["union-attr", "valid-type", "var-annotated", "assignment", "attr-defined", "misc", "has-type", "arg-type"]
 plugins = ["pydantic.mypy"]
+
+[tool.coverage.run]
+source = ["app"]
+concurrency = ["thread", "greenlet"] # SQLAlchemy runs its async work in greenlets
+[tool.coverage.report]
+exclude_also = ["if TYPE_CHECKING:", "if __name__ == .__main__.:"]

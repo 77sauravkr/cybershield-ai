@@ -3,9 +3,9 @@
 Revision ID: 001
 """
 
-from alembic import op
-
 from migration_helpers import enable_tenant_rls, run, seed_rbac
+
+from alembic import op
 
 revision = "001"
 down_revision = None

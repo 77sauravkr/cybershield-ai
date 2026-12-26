@@ -3,9 +3,9 @@
 Revision ID: 003
 """
 
-from alembic import op
-
 from migration_helpers import enable_tenant_rls, run
+
+from alembic import op
 
 revision = "003"
 down_revision = "002"

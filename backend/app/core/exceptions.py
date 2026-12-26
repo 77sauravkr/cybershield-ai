@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.context import meta
@@ -69,6 +70,11 @@ def install_handlers(app: FastAPI) -> None:
     @app.exception_handler(StarletteHTTPException)
     async def _http(_: Request, exc: StarletteHTTPException) -> JSONResponse:
         return JSONResponse(_body(_HTTP_CODES.get(exc.status_code, "HTTP_ERROR"), str(exc.detail), []), exc.status_code)
+
+    @app.exception_handler(DataError)
+    async def _bad_value(_: Request, __: DataError) -> JSONResponse:
+        # The database refused a value the schema let through, such as a NUL byte or a number out of range.
+        return JSONResponse(_body("VALIDATION_ERROR", "A value contains characters or numbers that cannot be stored.", []), 422)
 
     @app.exception_handler(Exception)
     async def _unhandled(_: Request, exc: Exception) -> JSONResponse:

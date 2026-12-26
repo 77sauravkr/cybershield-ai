@@ -1,6 +1,7 @@
 """Scheduled work that visits every organisation. One tenant's failure never stops the others."""
 
 import logging
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
@@ -8,10 +9,13 @@ from typing import Any
 
 from sqlalchemy import select, text, update
 
+from app.core.config import get_settings
 from app.core.context import log_org_id, utcnow
+from app.core.event_bus import DLQ, EVENTS, TRANSACTIONS, get_bus
 from app.core.redis import get_redis
 from app.db.models import Organization, ScanJob, SoarAction
 from app.db.session import db_session
+from app.workers.dispatch import QUEUES
 
 log = logging.getLogger("cybershield.sweeps")
 
@@ -59,21 +63,22 @@ async def purge_tenant(org_id: uuid.UUID) -> None:
 
 
 async def maintain_partitions() -> None:
-    """Create next months' event partitions with the owner role, which the running application does not have."""
-    from sqlalchemy.ext.asyncio import create_async_engine
-
-    from app.core.config import get_settings
-
-    engine = create_async_engine(get_settings().database_migration_url)
-    try:
-        async with engine.begin() as connection:
-            await connection.execute(text("SELECT ensure_event_partitions(1, 4)"))
-    finally:
-        await engine.dispose()
+    """Create next months' event partitions. The database function runs with its owner's rights, so the application needs none."""
+    async with db_session(platform=True) as db:
+        await db.execute(text("SELECT ensure_event_partitions(1, 4)"))
 
 
 async def beat_alive() -> None:
-    await get_redis().set("worker_heartbeat:beat", utcnow().isoformat(), ex=180)
+    """Marks the scheduler as alive and logs queue lengths. CloudWatch turns the `_aws` part into metrics that scale the workers."""
+    redis = get_redis()
+    await redis.set("worker_heartbeat:beat", utcnow().isoformat(), ex=180)
+    depth: dict[str, Any] = {f"queue_{name}": int(await redis.llen(name)) for name in sorted(set(QUEUES.values()))}  # type: ignore[misc]
+    if get_settings().event_bus_backend == "redis_streams":
+        depth |= {"stream_lag": await get_bus().lag(EVENTS, "ingest") + await get_bus().lag(TRANSACTIONS, "ingest"), "dead_letters": int(await redis.xlen(DLQ))}
+    if get_settings().is_prod:
+        definition = {"Namespace": "Cybershield", "Dimensions": [["Environment"]], "Metrics": [{"Name": n, "Unit": "Count"} for n in depth]}
+        depth |= {"Environment": get_settings().app_env, "_aws": {"Timestamp": int(time.time() * 1000), "CloudWatchMetrics": [definition]}}
+    log.info("queue_depth", extra={"fields": depth})
 
 
 async def snapshot_posture(org_id: uuid.UUID) -> None:

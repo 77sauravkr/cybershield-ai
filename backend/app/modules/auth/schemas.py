@@ -1,8 +1,26 @@
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+
+
+def has_nul(value: Any) -> bool:
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, dict):
+        return any(has_nul(k) or has_nul(v) for k, v in value.items())
+    return isinstance(value, list) and any(has_nul(v) for v in value)
 
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def storable(cls, value: Any) -> Any:
+        """PostgreSQL cannot store NUL characters, so they stop here with a clear answer."""
+        if has_nul(value):
+            raise ValueError("NUL characters are not allowed")
+        return value
 
 
 class _Email(Strict):

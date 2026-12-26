@@ -1,4 +1,4 @@
-"""Operator commands: `python -m app.cli bootstrap | make-admin <email> | feeds | seed <org-slug> | verify-audit`."""
+"""Operator commands: `python -m app.cli db-roles | bootstrap | make-admin <email> | feeds | seed <org-slug> | verify-audit | buckets`."""
 
 import asyncio
 import sys
@@ -8,6 +8,38 @@ from sqlalchemy import select, text
 
 from app.core.logging import setup_logging
 from app.db.session import db_session, dispose_engine
+
+
+async def db_roles() -> Any:
+    """First run on a new AWS database, with the master login in DB_ADMIN_JSON (the secret RDS manages). Safe to repeat.
+
+    Creates the database and its two logins, and sets their passwords to the ones in the connection URLs."""
+    import json
+    import os
+
+    import asyncpg
+    from sqlalchemy.engine import make_url
+
+    from app.core.config import get_settings
+
+    s, admin = get_settings(), json.loads(os.environ["DB_ADMIN_JSON"])
+    app, owner = make_url(s.database_url), make_url(s.database_migration_url)
+    db = await asyncpg.connect(host=owner.host, port=owner.port, user=admin["username"], password=admin["password"], database="postgres", ssl=owner.query.get("ssl"))  # type: ignore[arg-type]  # fmt: skip
+    try:
+        for url in (owner, app):
+            name, password = f'"{url.username}"', str(url.password).replace("'", "''")
+            if not await db.fetchval("SELECT 1 FROM pg_roles WHERE rolname = $1", url.username):
+                await db.execute(f"CREATE ROLE {name} LOGIN NOCREATEROLE NOCREATEDB")
+            await db.execute(f"ALTER ROLE {name} PASSWORD '{password}'")
+        if created := not await db.fetchval("SELECT 1 FROM pg_database WHERE datname = $1", owner.database):
+            await db.execute(f'GRANT "{owner.username}" TO CURRENT_USER')
+            await db.execute(f'CREATE DATABASE "{owner.database}" OWNER "{owner.username}"')
+        unsafe = await db.fetchval("SELECT count(*) FROM pg_roles WHERE rolname = ANY($1) AND (rolsuper OR rolbypassrls)", [app.username, owner.username])
+    finally:
+        await db.close()
+    if unsafe:
+        raise RuntimeError("An application role can bypass row level security. Refusing to continue.")
+    return {"database_created": created}
 
 
 async def bootstrap() -> Any:
@@ -69,7 +101,7 @@ async def buckets() -> list[str]:
     return await asyncio.to_thread(create_missing_buckets)
 
 
-COMMANDS = {"buckets": buckets, "bootstrap": bootstrap, "make-admin": make_admin, "feeds": feeds, "seed": seed, "verify-audit": verify_audit}  # fmt: skip
+COMMANDS = {"db-roles": db_roles, "buckets": buckets, "bootstrap": bootstrap, "make-admin": make_admin, "feeds": feeds, "seed": seed, "verify-audit": verify_audit}  # fmt: skip
 
 
 async def main() -> int:

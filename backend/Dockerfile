@@ -14,15 +14,19 @@ RUN apt-get update && apt-get -y upgrade && apt-get install -y --no-install-reco
  && rm -rf /var/lib/apt/lists/* \
  && (python -m pip uninstall -y pip setuptools 2>/dev/null || true) \
  && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin cybershield \
- && mkdir -p /srv/var /run/cybershield && chown cybershield /srv/var /run/cybershield
+ && mkdir -p /srv/var /run/cybershield && chown cybershield /srv/var /run/cybershield && chmod 700 /run/cybershield
 WORKDIR /srv
 COPY --from=build /srv/.venv /srv/.venv
 COPY alembic.ini ./
 COPY alembic ./alembic
 COPY app ./app
+# Amazon's CA for RDS in ap-south-1, so database connections check the server's identity.
+COPY certs/rds-ca-bundle.pem /etc/ssl/rds-ca-bundle.pem
 COPY docker-entrypoint.sh /usr/local/bin/entrypoint
 ENV PATH=/srv/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/srv HOME=/tmp XDG_CACHE_HOME=/tmp
 USER 10001
+# Declared so that empty Fargate volumes mounted here keep the owner set above when the root file system is read-only.
+VOLUME ["/tmp", "/run/cybershield", "/srv/var"]
 EXPOSE 8000
 ENTRYPOINT ["entrypoint"]
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header"]

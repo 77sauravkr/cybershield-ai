@@ -1,0 +1,10 @@
+variable "name" { type = string }
+variable "subnet_ids" { type = list(string) }
+variable "security_group_ids" { type = list(string) }
+variable "kms_key_arn" { type = string }
+variable "instance_class" { type = string }
+variable "storage_gb" { type = number }
+variable "multi_az" { type = bool }
+variable "read_replica" { type = bool }
+variable "backup_days" { type = number }
+variable "backup_copy_region" { type = string }
