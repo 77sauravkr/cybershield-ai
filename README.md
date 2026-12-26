@@ -26,6 +26,9 @@ docker compose up -d --build
 Open <http://localhost:8080>, create an account, and tick "Load a synthetic demo workspace" in the last setup step. Emails, including the sign-up
 link, arrive at <http://localhost:8025>. Stop with `docker compose down`; add `-v` to delete the data too.
 
+If the MinIO image cannot be downloaded, keep files in a Docker volume instead:
+`docker compose -f docker-compose.yml -f docker-compose.local-files.yml up -d --build`.
+
 Optional extras: `--profile search` starts OpenSearch (also set `OPENSEARCH_ENABLED=true`), `--profile monitoring` starts Prometheus on
 <http://localhost:9090>.
 

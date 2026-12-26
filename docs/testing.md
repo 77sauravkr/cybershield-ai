@@ -23,7 +23,7 @@
 | Kafka path over 5,000 a second | 42,000 published and 116,000 read a second. This is the queue alone; detection at that rate needs about ten workers |
 | Backend core coverage 85% | 86% |
 | Web app coverage 80% | 97% |
-| WCAG 2.2 AA | No violation that axe can find, on every screen at three sizes. Axe cannot find everything; a person with a screen reader should also try it |
+| WCAG 2.2 AA | No violation that axe can find, on every screen at three sizes. The main screens also pass a keyboard-only test. Axe cannot find everything; a person with a screen reader should also try it |
 | Restore | Correct to the moment, on a small local database |
 
 **Not run here:** the GitHub workflows themselves, Semgrep, Firefox, MinIO, and anything on AWS.
