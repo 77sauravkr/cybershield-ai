@@ -82,7 +82,7 @@ export function SeverityDonut({ counts, label }: { counts: Record<string, number
     <figure className="flex flex-wrap items-center gap-5" aria-label={label}>
       <div className="relative size-32 shrink-0" aria-hidden>
         <ResponsiveContainer width="100%" height="100%">
-          <PieChart accessibilityLayer={false}><Pie data={total ? rows.filter((r) => r.value) : [{ x: "None", value: 1, fill: GRID }]} dataKey="value" nameKey="x" innerRadius={44} outerRadius={60} paddingAngle={total ? 2 : 0} stroke="none" isAnimationActive={!still()}>{(total ? rows.filter((r) => r.value) : [{ x: "None", fill: GRID }]).map((r) => <Cell key={r.x} fill={r.fill} />)}</Pie></PieChart>
+          <PieChart accessibilityLayer={false}><Pie data={total ? rows.filter((r) => r.value) : [{ x: "None", value: 1, fill: GRID }]} rootTabIndex={-1} dataKey="value" nameKey="x" innerRadius={44} outerRadius={60} paddingAngle={total ? 2 : 0} stroke="none" isAnimationActive={!still()}>{(total ? rows.filter((r) => r.value) : [{ x: "None", fill: GRID }]).map((r) => <Cell key={r.x} fill={r.fill} />)}</Pie></PieChart>
         </ResponsiveContainer>
         <div className="absolute inset-0 flex flex-col items-center justify-center"><span className="text-xl font-semibold">{num(total)}</span><span className="text-xs text-muted">total</span></div>
       </div>

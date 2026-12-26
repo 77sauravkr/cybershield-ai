@@ -89,7 +89,7 @@ export function TelemetryTable<T>({ label, columns, rows, rowId, onRow, rowLabel
                     const content = flexRender(c.column.columnDef.cell, c.getContext());
                     return (
                       <td key={c.id} className={clsx("px-3 py-2.5 align-top", meta?.mono && "font-mono text-xs", meta?.className)}>
-                        {onRow && i === firstData ? <button type="button" className="text-left hover:text-accent" aria-label={rowLabel ? `Open ${rowLabel(row.original)}` : undefined} onClick={() => onRow(row.original)}>{content}</button> : content}
+                        {onRow && i === firstData ? <button type="button" className="text-left hover:text-accent" onClick={() => onRow(row.original)}>{content}{rowLabel && <span className="sr-only">. Open {rowLabel(row.original)}</span>}</button> : content}
                       </td>
                     );
                   })}

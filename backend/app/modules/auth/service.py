@@ -364,9 +364,10 @@ async def profile(user_id: uuid.UUID, org_id: uuid.UUID | None) -> dict[str, Any
 async def list_sessions(user_id: uuid.UUID, current_family: str | None) -> list[dict[str, Any]]:
     async with db_session(user_id=user_id) as db:
         rows = (await db.execute(select(UserSession).where(UserSession.user_id == user_id, UserSession.revoked_at.is_(None), UserSession.expires_at > utcnow()).order_by(UserSession.created_at.desc()))).scalars().all()  # fmt: skip
+    newest = {r.token_family_id: r for r in reversed(rows)}  # one sign-in can hold two live tokens for a few seconds after a refresh
     return [
         {"id": str(r.token_family_id), "ip_address": str(r.ip_address), "user_agent": r.user_agent, "last_active_at": r.created_at, "expires_at": r.expires_at, "current": str(r.token_family_id) == current_family}
-        for r in rows
+        for r in sorted(newest.values(), key=lambda r: r.created_at, reverse=True)
     ]  # fmt: skip
 
 

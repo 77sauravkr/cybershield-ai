@@ -34,7 +34,7 @@ export function JsonBlock({ value }: { value: unknown }) {
         <span className="mono min-w-0 truncate text-muted" title={sha}>SHA-256 {sha ? `${sha.slice(0, 16)}…` : "…"}</span>
         <CopyButton value={text} label="Copy JSON" />
       </div>
-      <pre tabIndex={0} aria-label="JSON" className="mono overflow-auto rounded-control border border-line bg-canvas p-3 leading-relaxed break-words whitespace-pre-wrap">{highlight(text)}</pre>
+      <pre tabIndex={0} role="region" aria-label="JSON" className="mono overflow-auto rounded-control border border-line bg-canvas p-3 leading-relaxed break-words whitespace-pre-wrap">{highlight(text)}</pre>
     </div>
   );
 }

@@ -105,7 +105,7 @@ function TopHeader({ showStream }: { showStream: boolean }) {
             </div>
           </Menu2>
         )}
-        <Menu2 label="Your account" trigger={<><UserRound aria-hidden className="size-5 text-muted" /><span className="hidden max-w-32 truncate xl:inline">{me?.full_name}</span></>}>
+        <Menu2 label={`Your account: ${me?.full_name ?? ""}`} trigger={<><UserRound aria-hidden className="size-5 text-muted" /><span className="hidden max-w-32 truncate xl:inline">{me?.full_name}</span></>}>
           <div className="px-2.5 py-1.5"><p className="truncate font-medium">{me?.full_name}</p><p className="truncate text-xs text-muted">{me?.email}</p></div>
           <Link to="/account" className={MENU_ITEM}>{me?.mfa_enabled ? <ShieldCheck aria-hidden className="size-4 text-safe" /> : <ShieldAlert aria-hidden className="size-4 text-high" />}{me?.mfa_enabled ? "Two-step verification is on" : "Turn on two-step verification"}</Link>
           <Link to="/account" className={MENU_ITEM}><UserRound aria-hidden className="size-4 text-muted" />Account and sessions</Link>

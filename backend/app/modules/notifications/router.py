@@ -178,5 +178,5 @@ async def live_events(socket: WebSocket, ticket: str = ""):
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         await pubsub.aclose()  # type: ignore[no-untyped-call]
-        with contextlib.suppress(RuntimeError):
+        with contextlib.suppress(RuntimeError, WebSocketDisconnect):
             await socket.close()

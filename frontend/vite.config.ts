@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 const api = process.env.VITE_API_PROXY ?? "http://localhost:8000";
-const proxy = { "/api": { target: api }, "/ws": { target: api, ws: true } };
+const proxy = { "^/api/": { target: api }, "^/ws/": { target: api, ws: true } };
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],

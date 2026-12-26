@@ -31,6 +31,18 @@ export function reach(edges: Graph["edges"], start: string, depth = 2): Set<stri
   return seen;
 }
 
+/** Kinds run left to right. A long kind wraps into more columns, so the whole graph keeps a readable shape. */
+export function layout(items: GraphNode[]) {
+  const perColumn = Math.max(5, Math.ceil(Math.sqrt(items.length)));
+  let x = 0;
+  return [0, 1, 2, 3, 4].flatMap((band) => {
+    const own = items.filter((n) => (COLUMN[n.kind] ?? 2) === band);
+    const left = x;
+    if (own.length) x += Math.ceil(own.length / perColumn) * 212 + 60;
+    return own.map((item, i) => ({ item, position: { x: left + Math.floor(i / perColumn) * 212, y: (i % perColumn) * 88 } }));
+  });
+}
+
 function Entity({ data, selected }: NodeProps<Node<{ item: GraphNode; dim: boolean }>>) {
   const Icon = ICON[data.item.kind] ?? Boxes;
   return (
@@ -50,12 +62,7 @@ export function EntityGraph({ graph }: { graph: Graph }) {
   const navigate = useNavigate();
   const lit = useMemo(() => (picked ? reach(graph.edges, picked) : null), [graph, picked]);
   const { nodes, edges } = useMemo(() => {
-    const rows: Record<number, number> = {};
-    const nodes: Node[] = graph.nodes.map((item) => {
-      const column = COLUMN[item.kind] ?? 2;
-      const row = (rows[column] = (rows[column] ?? -1) + 1);
-      return { id: item.id, type: "entity", position: { x: column * 260, y: row * 86 }, data: { item, dim: !!lit && !lit.has(item.id) }, selected: item.id === picked, ariaLabel: `${words(item.kind)}: ${item.label}` };
-    });
+    const nodes = layout(graph.nodes).map(({ item, position }): Node => ({ id: item.id, type: "entity", position, data: { item, dim: !!lit && !lit.has(item.id) }, selected: item.id === picked, ariaLabel: `${words(item.kind)}: ${item.label}` }));
     const edges: Edge[] = graph.edges.map((e) => {
       const on = lit ? lit.has(e.source) && lit.has(e.target) : false;
       return { id: `${e.source}>${e.target}>${e.kind}`, source: e.source, target: e.target, style: { stroke: on ? "#38bdf8" : "#475569", opacity: lit && !on ? 0.15 : 1 } };

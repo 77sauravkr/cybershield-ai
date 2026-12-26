@@ -110,8 +110,13 @@ async def refresh(request: Request, response: Response):
     raw = request.cookies.get(REFRESH)
     if not raw:
         raise ApiError(401, "REFRESH_INVALID_OR_REUSED", "Your session has ended. Sign in again.")
-    await enforce(f"refresh:{sha256_hex(request.client.host if request.client else '')}", 60, 60, response)
-    data, new = await service.refresh(raw, _agent(request))
+    address = sha256_hex(request.client.host if request.client else "")
+    await enforce(f"refresh:{address}", 1200, 60, response)  # a whole office can share one address
+    try:
+        data, new = await service.refresh(raw, _agent(request))
+    except ApiError:
+        await enforce(f"refresh_bad:{address}", 30, 60)  # guessing tokens is what needs the tight limit
+        raise
     set_cookies(response, new)
     return envelope(data)
 
