@@ -5,7 +5,8 @@ ARG PYTHON_IMAGE=python:3.13-slim-bookworm
 FROM ${PYTHON_IMAGE}
 WORKDIR /srv
 COPY agent/requirements.txt ./
-RUN pip install --no-cache-dir --require-hashes -r requirements.txt && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin agent
+RUN pip install --no-cache-dir --require-hashes -r requirements.txt && pip uninstall -y pip setuptools 2>/dev/null \
+ && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin agent
 COPY backend/app/__init__.py app/
 COPY backend/app/agent app/agent
 COPY backend/app/core/__init__.py backend/app/core/config.py backend/app/core/ssrf_guard.py app/core/

@@ -10,8 +10,9 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-ins
 
 FROM ${PYTHON_IMAGE} AS runtime
 # WeasyPrint needs Pango; fonts-noto-core covers the rupee sign and Indian scripts in PDF reports.
-RUN apt-get update && apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-noto-core libgomp1 \
+RUN apt-get update && apt-get -y upgrade && apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-noto-core libgomp1 \
  && rm -rf /var/lib/apt/lists/* \
+ && (python -m pip uninstall -y pip setuptools 2>/dev/null || true) \
  && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin cybershield \
  && mkdir -p /srv/var /run/cybershield && chown cybershield /srv/var /run/cybershield
 WORKDIR /srv
