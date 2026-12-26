@@ -30,7 +30,7 @@ services:
     ports: ["127.0.0.1:6379:6379"]
     healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 3s, retries: 30 }
   mailpit:
-    image: axllent/mailpit:v1.27
+    image: axllent/mailpit:v1.35
     ports: ["127.0.0.1:8025:8025"]
   opensearch:
     profiles: [search]
