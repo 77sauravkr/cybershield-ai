@@ -132,7 +132,7 @@ def to_advisory(doc: dict[str, Any], package: Package, source: str) -> Advisory 
 
 async def store_advisory(db: Any, doc: dict[str, Any], source: str) -> None:
     vector = next((s["score"] for s in doc.get("severity", []) if s.get("type") == "CVSS_V3"), None)
-    slim = {k: doc[k] for k in ("id", "aliases", "affected", "severity", "summary", "database_specific", "withdrawn", "published") if k in doc}  # fmt: skip
+    slim: dict[str, Any] = {k: doc[k] for k in ("id", "aliases", "affected", "severity", "summary", "database_specific", "withdrawn", "published") if k in doc}  # fmt: skip
     for item in slim.get("affected", []):
         item.pop("database_specific", None)
         item.pop("ecosystem_specific", None)

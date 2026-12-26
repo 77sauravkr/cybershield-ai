@@ -8,9 +8,10 @@ from sqlalchemy import func, select
 
 from app.core.audit import audit
 from app.core.context import envelope, utcnow
-from app.core.deps import Allow, Principal, TenantDb
+from app.core.deps import Allow, TenantDb
 from app.core.exceptions import ApiError, not_found
 from app.core.pagination import paginate
+from app.core.privacy_filter import hides_identifiers, mask_email
 from app.core.rate_limit import enforce
 from app.db.models import Domain, ExposedAsset, ThreatAlert
 from app.modules.assets import domains as ownership
@@ -44,18 +45,9 @@ class ExposurePatch(Strict):
     note: str | None = Field(default=None, max_length=1000)
 
 
-def mask(identifier: str) -> str:
-    local, _, domain = identifier.partition("@")
-    return f"{local[:2]}{'*' * max(3, len(local) - 2)}@{domain}"
-
-
-def hides_identifiers(p: Principal) -> bool:
-    return "auditor_readonly" in p.roles and p.org_settings.get("mask_identifiers_for_auditor", True)
-
-
 def exposure_view(e: ExposedAsset, domain_name: str, masked: bool) -> dict:
     return {
-        "id": str(e.id), "domain_id": str(e.domain_id), "domain_name": domain_name, "exposed_identifier": mask(e.exposed_identifier) if masked else e.exposed_identifier,
+        "id": str(e.id), "domain_id": str(e.domain_id), "domain_name": domain_name, "exposed_identifier": mask_email(e.exposed_identifier) if masked else e.exposed_identifier,
         "breach_name": e.breach_name, "breach_date": e.breach_date, "source_provider": e.source_provider, "exposed_data_classes": e.exposed_data_classes,
         "severity": e.severity, "exposure_score": e.exposure_score, "remediation_status": e.remediation_status, "remediation_notes": e.remediation_notes,
         "detected_at": e.detected_at, "resolved_at": e.resolved_at, "is_synthetic": e.is_synthetic,

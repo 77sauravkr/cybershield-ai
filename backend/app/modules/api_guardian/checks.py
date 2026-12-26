@@ -20,7 +20,7 @@ import httpcore
 import httpx
 
 from app.core.ssrf_guard import GuardedClient, SsrfBlocked, read_capped
-from app.modules.findings.service import Finding, severity_from_cvss
+from app.modules.findings.model import Finding, severity_from_cvss
 
 OWASP = {
     1: "API1:2023 Broken Object Level Authorization", 2: "API2:2023 Broken Authentication", 3: "API3:2023 Broken Object Property Level Authorization",

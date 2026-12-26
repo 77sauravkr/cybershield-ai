@@ -36,39 +36,44 @@ class Base(DeclarativeBase):
     __mapper_args__ = {"eager_defaults": False}
 
 
-def uid(*args: Any, **kw: Any) -> Column:
+def col(*args: Any, **kw: Any) -> Any:
+    """`Any`, so that type checkers accept plain Python values on instances as well as SQL expressions on classes."""
+    return Column(*args, **kw)
+
+
+def uid(*args: Any, **kw: Any) -> Any:
     return Column(UUID(as_uuid=True), *args, **kw)
 
 
-def pk() -> Column:
+def pk() -> Any:
     return uid(primary_key=True, default=uuid.uuid4, server_default=text("gen_random_uuid()"))
 
 
-def org(cascade: bool = False) -> Column:
+def org(cascade: bool = False) -> Any:
     return uid(ForeignKey("organizations.id", ondelete="CASCADE" if cascade else None), nullable=False)
 
 
-def ref(target: str, null: bool = True, ondelete: str | None = None) -> Column:
+def ref(target: str, null: bool = True, ondelete: str | None = None) -> Any:
     return uid(ForeignKey(f"{target}.id", ondelete=ondelete), nullable=null)
 
 
-def s(size: int, null: bool = False, default: str | None = None) -> Column:
+def s(size: int, null: bool = False, default: str | None = None) -> Any:
     return Column(String(size), nullable=null, default=default, server_default=default)
 
 
-def ts(null: bool = True) -> Column:
+def ts(null: bool = True) -> Any:
     return Column(DateTime(timezone=True), nullable=null)
 
 
-def now(update: bool = False) -> Column:
+def now(update: bool = False) -> Any:
     return Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), onupdate=utcnow if update else None)  # fmt: skip
 
 
-def flag(default: bool = False) -> Column:
+def flag(default: bool = False) -> Any:
     return Column(Boolean, nullable=False, default=default, server_default=text(str(default).lower()))
 
 
-def js(empty: str = "{}", null: bool = False) -> Column:
+def js(empty: str = "{}", null: bool = False) -> Any:
     if null:
         return Column(JSONB(none_as_null=True), nullable=True)
     return Column(
@@ -76,7 +81,7 @@ def js(empty: str = "{}", null: bool = False) -> Column:
     )
 
 
-def num(default: int = 0) -> Column:
+def num(default: int = 0) -> Any:
     return Column(Integer, nullable=False, default=default, server_default=text(str(default)))
 
 
@@ -92,7 +97,7 @@ class Organization(Base):
     __tablename__ = "organizations"
     id = pk()
     name = s(150)
-    slug = Column(String(64), nullable=False, unique=True)
+    slug = col(String(64), nullable=False, unique=True)
     industry_type = s(32)
     plan_tier = s(32, default="sandbox")
     status = s(24, default="active")
@@ -114,11 +119,11 @@ class User(Base):
     __tablename__ = "users"
     id = pk()
     primary_organization_id = ref("organizations")
-    email = Column(CITEXT, nullable=False, unique=True)
+    email = col(CITEXT, nullable=False, unique=True)
     full_name = s(150)
-    password_hash = Column(Text, nullable=False)
+    password_hash = col(Text, nullable=False)
     mfa_enabled = flag()
-    mfa_secret_encrypted = Column(LargeBinary)
+    mfa_secret_encrypted = col(LargeBinary)
     mfa_backup_codes_hashes = js(null=True)
     status = s(24, default="pending_verification")
     is_platform_admin = flag()
@@ -140,7 +145,7 @@ class Role(Base):
     organization_id = ref("organizations")
     name = s(64)
     display_name = s(100)
-    description = Column(Text, nullable=False)
+    description = col(Text, nullable=False)
     is_system_role = flag()
     created_at = now()
     __table_args__ = (
@@ -157,9 +162,9 @@ class Role(Base):
 class Permission(Base):
     __tablename__ = "permissions"
     id = pk()
-    code = Column(String(96), nullable=False, unique=True)
+    code = col(String(96), nullable=False, unique=True)
     module = s(48)
-    description = Column(Text, nullable=False)
+    description = col(Text, nullable=False)
 
 
 class RolePermission(Base):
@@ -190,8 +195,8 @@ class UserSession(Base):
     user_id = ref("users", False, "CASCADE")
     organization_id = ref("organizations")
     token_family_id = uid(nullable=False)
-    refresh_token_hash = Column(CHAR(64), nullable=False, unique=True)
-    ip_address = Column(INET, nullable=False)
+    refresh_token_hash = col(CHAR(64), nullable=False, unique=True)
+    ip_address = col(INET, nullable=False)
     user_agent = s(512)
     mfa_verified = flag()
     expires_at = ts(False)
@@ -213,7 +218,7 @@ class UserToken(Base):
     user_id = ref("users", False, "CASCADE")
     organization_id = ref("organizations")
     purpose = s(24)
-    token_hash = Column(CHAR(64), nullable=False, unique=True)
+    token_hash = col(CHAR(64), nullable=False, unique=True)
     payload_json = js()  # invitations: address, name and roles to grant on acceptance
     expires_at = ts(False)
     used_at = ts()
@@ -291,13 +296,13 @@ class Integration(Base):
     provider_name = s(64)
     display_name = s(120)
     config_json = js()
-    encrypted_credentials = Column(LargeBinary)
+    encrypted_credentials = col(LargeBinary)
     kms_key_id = s(128, True)
     key_prefix = s(24, True)
-    key_hash = Column(CHAR(64))
+    key_hash = col(CHAR(64))
     status = s(24, default="active")
     last_health_check_at = ts()
-    last_error = Column(Text)
+    last_error = col(Text)
     created_at = now()
     updated_at = now(True)
     __table_args__ = (
@@ -308,18 +313,18 @@ class Integration(Base):
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"
-    id = Column(BigInteger, Identity(always=False), primary_key=True)
+    id = col(BigInteger, Identity(always=False), primary_key=True)
     organization_id = uid()
     actor_user_id = uid()
     actor_type = s(24)
     action = s(96)
     resource_type = s(48)
     resource_id = s(128, True)
-    ip_address = Column(INET)
+    ip_address = col(INET)
     correlation_id = uid()
     details_json = js()
-    prev_hash = Column(CHAR(64), nullable=False)
-    entry_hash = Column(CHAR(64), nullable=False)
+    prev_hash = col(CHAR(64), nullable=False)
+    entry_hash = col(CHAR(64), nullable=False)
     occurred_at = now()
     __table_args__ = (
         Index("ix_audit_org_time", "organization_id", text("occurred_at DESC")),
@@ -333,15 +338,15 @@ class AuditChainHead(Base):
 
     __tablename__ = "audit_chain_heads"
     chain_key = uid(primary_key=True)
-    last_hash = Column(CHAR(64), nullable=False)
-    entry_count = Column(BigInteger, nullable=False, server_default=text("0"))
+    last_hash = col(CHAR(64), nullable=False)
+    entry_count = col(BigInteger, nullable=False, server_default=text("0"))
 
 
 # --- 003 events, alerts, scores, notifications ----------------------------------------------------------------------
 class SecurityEvent(Base):
     __tablename__ = "security_events"
     id = uid(primary_key=True, default=uuid.uuid4, server_default=text("gen_random_uuid()"))
-    occurred_at = Column(DateTime(timezone=True), primary_key=True, nullable=False)
+    occurred_at = col(DateTime(timezone=True), primary_key=True, nullable=False)
     organization_id = uid(nullable=False)
     asset_id = uid()
     source_engine = s(32)
@@ -349,10 +354,10 @@ class SecurityEvent(Base):
     event_type = s(64)
     severity = s(16)
     actor_ref = s(128, True)
-    source_ip = Column(INET)
-    geo_country = Column(CHAR(2))
-    geo_asn = Column(Integer)
-    device_fingerprint_hash = Column(CHAR(64))
+    source_ip = col(INET)
+    geo_country = col(CHAR(2))
+    geo_asn = col(Integer)
+    device_fingerprint_hash = col(CHAR(64))
     ingested_at = now()
     normalized_attributes = js()
     is_synthetic = flag()
@@ -381,13 +386,13 @@ class ThreatAlert(Base):
     incident_id = uid()  # foreign key added in migration 008, once incidents exist
     source_engine = s(32)
     rule_code = s(64)
-    dedup_key = Column(CHAR(64), nullable=False)
+    dedup_key = col(CHAR(64), nullable=False)
     entity_ref = s(255, True)
     title = s(255)
-    description = Column(Text, nullable=False)
+    description = col(Text, nullable=False)
     severity = s(16)
-    risk_score = Column(Numeric(5, 2, asdecimal=False), nullable=False)
-    confidence = Column(Numeric(4, 3, asdecimal=False), nullable=False)
+    risk_score = col(Numeric(5, 2, asdecimal=False), nullable=False)
+    confidence = col(Numeric(4, 3, asdecimal=False), nullable=False)
     status = s(24, default="open")
     occurrence_count = num(1)
     evidence_event_ids = js("[]")
@@ -424,7 +429,7 @@ class RiskScore(Base):
     entity_type = s(32)
     entity_ref = s(128)
     engine_scope = s(32)
-    score = Column(Numeric(5, 2, asdecimal=False), nullable=False)
+    score = col(Numeric(5, 2, asdecimal=False), nullable=False)
     risk_level = s(16)
     contributing_factors = js("[]")
     calculated_at = ts(False)
@@ -444,10 +449,10 @@ class Notification(Base):
     channel = s(24)
     priority = s(16)
     title = s(255)
-    body_preview = Column(Text, nullable=False)
+    body_preview = col(Text, nullable=False)
     deep_link = s(255)
     delivery_status = s(24, default="queued")
-    retry_count = Column(SmallInteger, nullable=False, default=0, server_default=text("0"))
+    retry_count = col(SmallInteger, nullable=False, default=0, server_default=text("0"))
     next_attempt_at = ts()
     error_code = s(120, True)
     read_at = ts()
@@ -479,7 +484,7 @@ class SuppressionRule(Base):
     organization_id = org()
     rule_code = s(64)
     entity_ref = s(255, True)
-    reason = Column(Text, nullable=False)
+    reason = col(Text, nullable=False)
     created_by = ref("users")
     expires_at = ts(False)
     created_at = now()
@@ -495,10 +500,10 @@ class ModelVersion(Base):
     version = s(32)
     algorithm = s(48)
     artifact_s3_key = s(512)
-    artifact_sha256 = Column(CHAR(64), nullable=False)
+    artifact_sha256 = col(CHAR(64), nullable=False)
     feature_schema_json = js()
     metrics_json = js()
-    training_data_note = Column(Text, nullable=False)
+    training_data_note = col(Text, nullable=False)
     deployment_stage = s(24, default="staged")
     promoted_by = ref("users")
     promoted_at = ts()
@@ -518,8 +523,8 @@ class ModelPrediction(Base):
     engine = s(32)
     subject_type = s(32)
     subject_id = uid(nullable=False)
-    raw_anomaly_score = Column(Numeric(6, 5, asdecimal=False), nullable=False)
-    normalized_risk_score = Column(Numeric(5, 2, asdecimal=False), nullable=False)
+    raw_anomaly_score = col(Numeric(6, 5, asdecimal=False), nullable=False)
+    normalized_risk_score = col(Numeric(5, 2, asdecimal=False), nullable=False)
     explanation_json = js()
     inference_ms = num(0)
     analyst_feedback = s(32, True)
@@ -540,15 +545,15 @@ class ExposedAsset(Base):
     domain_id = ref("domains", False)
     asset_id = ref("assets")
     exposed_identifier = s(255)
-    identifier_hash = Column(CHAR(64), nullable=False)
+    identifier_hash = col(CHAR(64), nullable=False)
     breach_name = s(160)
-    breach_date = Column(Date)
+    breach_date = col(Date)
     source_provider = s(64)
     exposed_data_classes = js("[]")
     severity = s(16)
-    exposure_score = Column(Numeric(5, 2, asdecimal=False), nullable=False, server_default=text("0"))
+    exposure_score = col(Numeric(5, 2, asdecimal=False), nullable=False, server_default=text("0"))
     remediation_status = s(24, default="open")
-    remediation_notes = Column(Text)
+    remediation_notes = col(Text)
     detected_at = ts(False)
     resolved_at = ts()
     is_synthetic = flag()
@@ -593,11 +598,11 @@ class ScanJob(Base):
     authorized_by = ref("users")  # NULL for CI/CD keys and scheduled sweeps; the audit record names the caller
     config_json = js()
     status = s(24, default="queued")
-    progress = Column(SmallInteger, nullable=False, default=0, server_default=text("0"))
+    progress = col(SmallInteger, nullable=False, default=0, server_default=text("0"))
     findings_count = num(0)
     artifact_storage_key = s(512, True)
-    artifact_sha256 = Column(CHAR(64))
-    error_summary = Column(Text)
+    artifact_sha256 = col(CHAR(64))
+    error_summary = col(Text)
     started_at = ts()
     completed_at = ts()
     created_at = now()
@@ -616,18 +621,18 @@ class Vulnerability(Base):
     scan_job_id = ref("scan_jobs", False)
     source_engine = s(32)
     vuln_type = s(32)
-    finding_key = Column(CHAR(64), nullable=False)
+    finding_key = col(CHAR(64), nullable=False)
     cve_id = s(32, True)
     owasp_category = s(80, True)
     package_name = s(200, True)
     installed_version = s(64, True)
     fixed_version = s(64, True)
-    cvss_score = Column(Numeric(3, 1, asdecimal=False))
+    cvss_score = col(Numeric(3, 1, asdecimal=False))
     is_kev_listed = flag()
     severity = s(16)
-    priority_score = Column(Numeric(5, 2, asdecimal=False), nullable=False)
+    priority_score = col(Numeric(5, 2, asdecimal=False), nullable=False)
     title = s(255)
-    remediation_text = Column(Text, nullable=False)
+    remediation_text = col(Text, nullable=False)
     evidence_redacted_json = js()
     status = s(24, default="open")
     first_detected_at = ts(False)
@@ -652,7 +657,7 @@ class RemediationTask(Base):
     incident_id = uid()  # foreign key added in migration 008
     vulnerability_id = ref("vulnerabilities")
     title = s(255)
-    instructions = Column(Text, nullable=False)
+    instructions = col(Text, nullable=False)
     priority = s(16)
     status = s(24, default="todo")
     assigned_to = ref("users")
@@ -677,14 +682,14 @@ class TransactionMetadata(Base):
     external_tx_ref = s(128)
     account_pseudonym = s(128)
     beneficiary_pseudonym = s(128, True)
-    amount = Column(Numeric(18, 4, asdecimal=False), nullable=False)
-    currency = Column(CHAR(3), nullable=False)
+    amount = col(Numeric(18, 4, asdecimal=False), nullable=False)
+    currency = col(CHAR(3), nullable=False)
     channel = s(32)
     merchant_category = s(64, True)
-    geo_country = Column(CHAR(2))
-    beneficiary_age_hours = Column(Numeric(10, 2, asdecimal=False))
+    geo_country = col(CHAR(2))
+    beneficiary_age_hours = col(Numeric(10, 2, asdecimal=False))
     occurred_at = ts(False)
-    risk_score = Column(Numeric(5, 2, asdecimal=False))
+    risk_score = col(Numeric(5, 2, asdecimal=False))
     anomaly_status = s(40, default="pending_scoring")
     scoring_mode = s(24, True)
     analyst_disposition = s(32, True)
@@ -707,11 +712,11 @@ class Incident(Base):
     organization_id = org()
     incident_number = s(32)
     title = s(255)
-    summary = Column(Text, nullable=False)
-    ai_investigation_brief = Column(Text)
+    summary = col(Text, nullable=False)
+    ai_investigation_brief = col(Text)
     severity = s(16)
     priority = s(8)
-    correlation_confidence = Column(Numeric(4, 3, asdecimal=False))
+    correlation_confidence = col(Numeric(4, 3, asdecimal=False))
     correlation_rule = s(32, True)
     primary_entity = s(255, True)
     asset_id = ref("assets")
@@ -719,7 +724,7 @@ class Incident(Base):
     assigned_to = ref("users")
     created_by = ref("users")
     closing_disposition = s(32, True)
-    resolution_summary = Column(Text)
+    resolution_summary = col(Text)
     version = num(1)
     escalated_at = ts()
     acknowledged_at = ts()
@@ -751,9 +756,9 @@ class IncidentEvidence(Base):
     incident_id = ref("incidents", False, "CASCADE")
     evidence_type = s(32)
     title = s(200)
-    description = Column(Text)
+    description = col(Text)
     storage_object_key = s(512, True)
-    sha256_digest = Column(CHAR(64))
+    sha256_digest = col(CHAR(64))
     metadata_json = js()
     added_by = ref("users")  # NULL when the correlation engine snapshots evidence itself
     created_at = now()
@@ -778,22 +783,22 @@ class ReportSchedule(Base):
 # --- 009 shared catalogues (no tenant data) -------------------------------------------------------------------------
 class KevEntry(Base):
     __tablename__ = "kev_catalog"
-    cve_id = Column(String(32), primary_key=True)
+    cve_id = col(String(32), primary_key=True)
     vendor = s(200)
     product = s(200)
     name = s(300)
-    date_added = Column(Date)
-    due_date = Column(Date)
+    date_added = col(Date)
+    due_date = col(Date)
     known_ransomware = flag()
 
 
 class VulnAdvisory(Base):
     __tablename__ = "vuln_advisories"
-    id = Column(String(64), primary_key=True)
-    cve_id = Column(String(32), index=True)
-    cvss_score = Column(Numeric(3, 1, asdecimal=False))
+    id = col(String(64), primary_key=True)
+    cve_id = col(String(32), index=True)
+    cvss_score = col(Numeric(3, 1, asdecimal=False))
     cvss_vector = s(120, True)
-    summary = Column(Text, nullable=False)
+    summary = col(Text, nullable=False)
     source = s(16)
     details_json = js()
     fetched_at = now()
@@ -801,9 +806,9 @@ class VulnAdvisory(Base):
 
 class ThreatIndicator(Base):
     __tablename__ = "threat_indicators"
-    ioc_type = Column(String(16), primary_key=True)
-    value = Column(String(255), primary_key=True)
-    source = Column(String(48), primary_key=True)
+    ioc_type = col(String(16), primary_key=True)
+    value = col(String(255), primary_key=True)
+    source = col(String(48), primary_key=True)
     reputation_score = num(0)
     tags = js("[]")
     is_synthetic = flag()
@@ -812,11 +817,11 @@ class ThreatIndicator(Base):
 
 class FeedStatus(Base):
     __tablename__ = "feed_status"
-    feed = Column(String(32), primary_key=True)
+    feed = col(String(32), primary_key=True)
     last_success_at = ts()
     last_attempt_at = ts()
     record_count = num(0)
-    last_error = Column(Text)
+    last_error = col(Text)
 
 
 class DemoInquiry(Base):
@@ -838,7 +843,7 @@ class SsoConnection(Base):
     protocol = s(8)
     display_name = s(120)
     config_json = js()
-    encrypted_credentials = Column(LargeBinary)
+    encrypted_credentials = col(LargeBinary)
     email_domain = s(253)
     default_role = s(64, default="security_analyst")
     enabled = flag(True)
@@ -853,9 +858,9 @@ class WebauthnCredential(Base):
     __tablename__ = "webauthn_credentials"
     id = pk()
     user_id = ref("users", False, "CASCADE")
-    credential_id = Column(LargeBinary, nullable=False, unique=True)
-    public_key = Column(LargeBinary, nullable=False)
-    sign_count = Column(BigInteger, nullable=False, server_default=text("0"))
+    credential_id = col(LargeBinary, nullable=False, unique=True)
+    public_key = col(LargeBinary, nullable=False)
+    sign_count = col(BigInteger, nullable=False, server_default=text("0"))
     label = s(80)
     last_used_at = ts()
     created_at = now()
@@ -869,7 +874,7 @@ class SoarAction(Base):
     integration_id = ref("integrations")
     playbook = s(48)
     target_ref = s(255)
-    justification = Column(Text, nullable=False)
+    justification = col(Text, nullable=False)
     status = s(24, default="pending_approval")
     requested_by = ref("users", False)
     decided_by = ref("users")
@@ -890,8 +895,8 @@ class ScanAgent(Base):
     organization_id = org()
     name = s(120)
     key_prefix = s(24)
-    key_hash = Column(CHAR(64), nullable=False, unique=True)
-    cert_fingerprint_sha256 = Column(CHAR(64))
+    key_hash = col(CHAR(64), nullable=False, unique=True)
+    cert_fingerprint_sha256 = col(CHAR(64))
     allowed_networks = js("[]")
     allowed_hosts = js("[]")
     approved_by = ref("users", False)

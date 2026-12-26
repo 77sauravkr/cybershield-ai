@@ -15,7 +15,7 @@ from app.core.event_bus import EVENTS, get_bus
 from app.core.exceptions import ApiError, invalid, not_found
 from app.core.metrics import EVENTS_INGESTED
 from app.core.pagination import paginate
-from app.core.privacy_filter import find_violation, reject
+from app.core.privacy_filter import find_violation, for_reader, reject
 from app.core.rate_limit import enforce
 from app.db.models import RiskScore, SecurityEvent, SuppressionRule, ThreatAlert
 from app.modules.auth.schemas import Strict
@@ -152,12 +152,12 @@ async def summary(p: Allow("bankshield:read"), db: TenantDb, window: Literal["24
     since = utcnow() - timedelta(hours=hours)
     base = "FROM security_events WHERE source_engine = 'bankshield' AND occurred_at >= :since"
     args = {"since": since, "bucket": timedelta(hours={"1 hour": 1, "6 hours": 6, "1 day": 24}[bucket])}
-    velocity = await db.execute(text(f"SELECT date_bin(:bucket, occurred_at, '2020-01-01') AS t, count(*) FILTER (WHERE event_type = 'login_success') ok, count(*) FILTER (WHERE event_type = 'login_failed') bad {base} GROUP BY 1 ORDER BY 1"), args)  # noqa: S608  # fmt: skip
+    velocity = await db.execute(text(f"SELECT date_bin(:bucket, occurred_at, '2020-01-01') AS bucket_at, count(*) FILTER (WHERE event_type = 'login_success') ok, count(*) FILTER (WHERE event_type = 'login_failed') bad {base} GROUP BY 1 ORDER BY 1"), args)  # noqa: S608  # fmt: skip
     ips = await db.execute(text(f"SELECT host(source_ip) ip, max(geo_country) country, max(geo_asn) asn, count(*) FILTER (WHERE event_type = 'login_failed') failed, count(DISTINCT actor_ref) accounts, max((normalized_attributes->>'ip_reputation')::float) reputation {base} AND source_ip IS NOT NULL GROUP BY source_ip HAVING count(*) FILTER (WHERE event_type = 'login_failed') > 2 OR max((normalized_attributes->>'ip_reputation')::float) >= 40 ORDER BY failed DESC, reputation DESC NULLS LAST LIMIT 10"), {"since": since})  # noqa: S608  # fmt: skip
     devices = await db.execute(text(f"SELECT device_fingerprint_hash device, min(occurred_at) first_seen, count(DISTINCT actor_ref) accounts, count(*) events, max((normalized_attributes->>'risk_score')::float) risk {base} AND device_fingerprint_hash IS NOT NULL GROUP BY 1 HAVING max((normalized_attributes->>'risk_score')::float) >= 40 ORDER BY risk DESC LIMIT 10"), {"since": since})  # noqa: S608  # fmt: skip
     travel = (await db.execute(select(ThreatAlert).where(ThreatAlert.rule_code == "BS_IMPOSSIBLE_TRAVEL", ThreatAlert.last_seen_at >= since).order_by(ThreatAlert.last_seen_at.desc()).limit(10))).scalars()  # fmt: skip
     return envelope({
-        "velocity": [{"time": r.t, "success": r.ok, "failed": r.bad} for r in velocity],
+        "velocity": [{"time": r.bucket_at, "success": r.ok, "failed": r.bad} for r in velocity],
         "flagged_ips": [dict(r._mapping) for r in ips], "risky_devices": [dict(r._mapping) for r in devices],
         "impossible_travel": [alert_view(a) for a in travel],
     })  # fmt: skip
@@ -176,16 +176,16 @@ STATUS = {"acknowledge": "acknowledged", "suppress": "suppressed", "reopen": "op
 
 @router.get("/alerts")
 async def alerts(p: Allow("bankshield:read"), db: TenantDb, status: str | None = None, severity: str | None = None, rule_code: str | None = None, min_risk: Annotated[int, Query(ge=0, le=100)] = 0, actor_ref: str | None = None, cursor: str | None = None, limit: Limit = 25):  # fmt: skip
-    return await list_alerts(db, ["bankshield"], status, severity, rule_code, min_risk, actor_ref, cursor, limit)
+    return await list_alerts(db, p, ["bankshield"], status, severity, rule_code, min_risk, actor_ref, cursor, limit)
 
 
-async def list_alerts(db, engines, status, severity, rule_code, min_risk, entity, cursor, limit):
+async def list_alerts(db, p, engines, status, severity, rule_code, min_risk, entity, cursor, limit):
     stmt = select(ThreatAlert).where(ThreatAlert.source_engine.in_(engines), ThreatAlert.risk_score >= min_risk)
     for column, value in ((ThreatAlert.status, status), (ThreatAlert.severity, severity), (ThreatAlert.rule_code, rule_code), (ThreatAlert.entity_ref, entity)):  # fmt: skip
         if value:
             stmt = stmt.where(column == value)
     rows, page = await paginate(db, stmt, ThreatAlert.last_seen_at, ThreatAlert.id, cursor, limit)
-    return envelope([alert_view(a) for a in rows], page)
+    return envelope(for_reader(p, [alert_view(a) for a in rows]), page)
 
 
 async def patch_alert_row(db, p, alert_id: uuid.UUID, body: AlertPatch, engines: list[str]) -> dict:

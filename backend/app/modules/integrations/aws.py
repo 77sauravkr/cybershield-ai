@@ -57,10 +57,12 @@ async def sync(org_id: uuid.UUID, integration_id: uuid.UUID) -> int:
         return 0
     raised = []
     async with db_session(org_id=org_id) as db:
-        asset_id = (await db.execute(select(Asset.id).where(Asset.metadata_json["aws_account_id"].astext.in_({str(i["account"]) for i in items}), Asset.archived_at.is_(None)).limit(1))).scalar_one_or_none() if items else None  # fmt: skip
+        accounts = {str(i["account"]) for i in items}
+        clouds = (await db.execute(select(Asset).where(Asset.asset_type == "cloud_account", Asset.archived_at.is_(None)))).scalars()  # fmt: skip
+        owned = {account: a.id for a in clouds for account in accounts if account in a.name}
         for i in items:
             at = min(datetime.fromisoformat(i["at"].replace("Z", "+00:00")), started)
-            alert = await raise_alert(db, org_id, engine="intelligence_hub", rule="AWS_" + i["source"].split("_")[1].upper(), target=i["id"], title=i["title"], description=i["description"][:2000], score=i["score"], confidence=0.85, explanation={"provider": i["source"], "resource": i["resource"], "finding_type": i["type"], "finding_id": i["id"]}, at=at, asset_id=asset_id)  # fmt: skip
+            alert = await raise_alert(db, org_id, engine="intelligence_hub", rule="AWS_" + i["source"].split("_")[1].upper(), target=i["id"], title=i["title"], description=i["description"][:2000], score=i["score"], confidence=0.85, explanation={"provider": i["source"], "resource": i["resource"], "finding_type": i["type"], "finding_id": i["id"]}, at=at, asset_id=owned.get(str(i["account"])))  # fmt: skip
             if alert:
                 raised.append(alert)
         current = await db.get(Integration, integration_id)

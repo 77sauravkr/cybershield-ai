@@ -8,6 +8,7 @@ from app.core.config import get_settings
 from app.core.context import envelope
 from app.core.deps import CurrentUser, check_mfa
 from app.core.exceptions import ApiError, forbidden
+from app.core.privacy_filter import hides_identifiers
 from app.core.rate_limit import enforce, limit_ip
 from app.core.redis import get_redis
 from app.core.security import sha256_hex
@@ -179,4 +180,4 @@ async def ws_ticket(user: CurrentUser):
     if user.org_id is None:
         raise forbidden("Create or join an organisation first.", "ORG_REQUIRED")
     check_mfa(user)
-    return envelope({"ticket": await service.ws_ticket(user.user_id, user.org_id, user.permissions, user.session_family), "expires_in_seconds": 30})  # fmt: skip
+    return envelope({"ticket": await service.ws_ticket(user.user_id, user.org_id, user.permissions, user.session_family, hides_identifiers(user)), "expires_in_seconds": 30})  # fmt: skip

@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import storage
 from app.core.audit import verify_chain
 from app.core.context import utcnow
+from app.core.privacy_filter import mask_emails
 from app.db.models import (  # fmt: skip
     Asset,
     AuditLog,
@@ -210,6 +211,8 @@ async def render_report(org_id: str, report_id: str) -> None:
         async with db_session(org_id=org) as db:
             organisation = await db.get(Organization, org)
             data = await gather(db, job.job_type, start, end, c["include_synthetic"], [uuid.UUID(x) for x in c.get("filter_asset_ids", [])], c.get("incident_id"))  # fmt: skip
+        if c.get("masked"):
+            data = {**data, "facts": [(k, mask_emails(v)) for k, v in data["facts"]], "tables": mask_emails(data["tables"])}  # fmt: skip
         meta = {"title": TEMPLATES[job.job_type], "organisation": organisation.name, "period": f"{c['date_from']} to {c['date_to']} (UTC)", "generated_at": utcnow().strftime("%Y-%m-%d %H:%M UTC")}  # fmt: skip
         if c["format"] == "pdf":
             blob, mime = await asyncio.to_thread(to_pdf, meta, data), "application/pdf"

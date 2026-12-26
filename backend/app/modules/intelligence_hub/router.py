@@ -13,6 +13,7 @@ from app.core.context import envelope
 from app.core.deps import Allow, CurrentUser, Principal, TenantDb, check_mfa
 from app.core.exceptions import ApiError, forbidden, not_found
 from app.core.pagination import paginate
+from app.core.privacy_filter import for_reader, hides_identifiers
 from app.core.rate_limit import enforce
 from app.db.models import (  # fmt: skip
     ApiEndpoint,
@@ -33,7 +34,6 @@ from app.modules.intelligence_hub.catalog import RULES, THRESHOLD
 from app.modules.intelligence_hub.correlator import correlate_org
 from app.modules.intelligence_hub.enrichment import lookup_ioc
 from app.modules.intelligence_hub.posture import posture
-from app.modules.leakwatch.router import hides_identifiers, mask
 from app.modules.notifications.router import NEEDS
 
 router = APIRouter(prefix="/api/v1/intelligence", tags=["intelligence"])
@@ -98,7 +98,7 @@ async def summary(incident_id: uuid.UUID, p: Allow("intelligence:read"), db: Ten
         raise not_found("Incident")
     import json
 
-    return envelope(json.loads(incident.ai_investigation_brief) if incident.ai_investigation_brief else await briefs.build(p.org_id, incident_id))  # fmt: skip
+    return envelope(for_reader(p, json.loads(incident.ai_investigation_brief) if incident.ai_investigation_brief else await briefs.build(p.org_id, incident_id)))  # fmt: skip
 
 
 @router.post("/investigations/{incident_id}/summary")
@@ -135,7 +135,7 @@ async def events(user: CurrentUser, db: TenantDb, engine: str | None = None, sev
     if asset_id:
         stmt = stmt.where(SecurityEvent.asset_id == asset_id)
     rows, page = await paginate(db, stmt, SecurityEvent.occurred_at, SecurityEvent.id, cursor, limit)
-    return envelope([event_view(e) for e in rows], page)
+    return envelope(for_reader(user, [event_view(e) for e in rows]), page)
 
 
 @router.get("/alerts")
@@ -144,7 +144,7 @@ async def alerts(user: CurrentUser, db: TenantDb, engine: str | None = None, sta
         raise forbidden("Create or join an organisation first.", "ORG_REQUIRED")
     check_mfa(user)
     allowed = [e for e in engines_for(user) if engine in (None, e)]
-    return await list_alerts(db, allowed, status, severity, rule_code, min_risk, entity_ref, cursor, limit)
+    return await list_alerts(db, user, allowed, status, severity, rule_code, min_risk, entity_ref, cursor, limit)
 
 
 @router.get("/alerts/{alert_id}")
@@ -153,7 +153,7 @@ async def alert(alert_id: uuid.UUID, user: CurrentUser, db: TenantDb):
     row = await db.get(ThreatAlert, alert_id)
     if row is None or row.source_engine not in engines_for(user):
         raise not_found("Alert")
-    return envelope(alert_view(row))
+    return envelope(for_reader(user, alert_view(row)))
 
 
 @router.patch("/alerts/{alert_id}")
@@ -166,7 +166,7 @@ async def graph(p: Allow("intelligence:read"), db: TenantDb, asset_id: uuid.UUID
     """Nodes and edges around an asset, an account or a case. At most 200 nodes."""
     nodes: dict[str, dict[str, Any]] = {}
     edges: set[tuple[str, str, str]] = set()
-    allowed, hidden = engines_for(p), hides_identifiers(p)
+    allowed = engines_for(p)
 
     def node(kind: str, key: Any, label: str, **extra: Any) -> str:
         name = f"{kind}:{key}"
@@ -215,7 +215,7 @@ async def graph(p: Allow("intelligence:read"), db: TenantDb, asset_id: uuid.UUID
             link(f"asset:{a.asset_id}", name, "raised_on")
         who = (a.explanation_json or {}).get("actor_ref") or (a.explanation_json or {}).get("identifier")
         if who:
-            label = mask(who) if hidden and "@" in who else who
+            label = who
             link(node("account", uuid.uuid5(uuid.NAMESPACE_URL, who), label), name, "involved_in")
             for i in focus:
                 if who in (assets[i].metadata_json.get("members") or []):
@@ -231,7 +231,7 @@ async def graph(p: Allow("intelligence:read"), db: TenantDb, asset_id: uuid.UUID
     for v in (await db.execute(select(Vulnerability).where(Vulnerability.asset_id.in_(focus), Vulnerability.source_engine.in_(allowed), Vulnerability.status.in_(["open", "in_progress"])).order_by(Vulnerability.priority_score.desc()).limit(25))).scalars():  # fmt: skip
         name = node("vulnerability", v.id, v.title, severity=v.severity, kev=v.is_kev_listed)
         link(f"endpoint:{v.api_endpoint_id}" if f"endpoint:{v.api_endpoint_id}" in nodes else f"asset:{v.asset_id}", name, "has_weakness")  # fmt: skip
-    return envelope({"nodes": list(nodes.values()), "edges": [{"source": a, "target": b, "kind": k} for a, b, k in sorted(edges)], "truncated": len(nodes) >= 200})  # fmt: skip
+    return envelope({"nodes": for_reader(p, list(nodes.values())), "edges": [{"source": a, "target": b, "kind": k} for a, b, k in sorted(edges)], "truncated": len(nodes) >= 200})  # fmt: skip
 
 
 @router.get("/search")
@@ -255,4 +255,4 @@ async def search(user: CurrentUser, db: TenantDb, q: Annotated[str, Query(min_le
     await add("fraudsense:read", TransactionMetadata, TransactionMetadata.account_pseudonym, "Transfer", lambda r: f"{r.account_pseudonym} {r.currency} {r.amount:,.0f}", lambda r: f"/fraudsense?case={r.id}")  # fmt: skip
     await add("auditor:read", Vulnerability, Vulnerability.title, "Finding", lambda r: r.title, lambda r: "/auditor" if r.source_engine == "securebank_auditor" else "/api-guardian")  # fmt: skip
     unique = {(r["kind"], r["id"]): r for r in out}
-    return envelope(list(unique.values())[:25])
+    return envelope(for_reader(user, list(unique.values())[:25]))

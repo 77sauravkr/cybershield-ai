@@ -12,6 +12,7 @@ from app.core.context import envelope, utcnow
 from app.core.deps import Allow, TenantDb
 from app.core.exceptions import ApiError, forbidden, not_found
 from app.core.pagination import paginate
+from app.core.privacy_filter import hides_identifiers
 from app.core.rate_limit import enforce
 from app.db.models import Incident, ReportSchedule, ScanJob
 from app.modules.auth.schemas import Strict
@@ -62,7 +63,7 @@ async def create(body: ReportIn, p: Allow("reports:write"), db: TenantDb, respon
     if body.incident_id and await db.get(Incident, body.incident_id) is None:
         raise not_found("Incident")
     await enforce(f"reports:{p.org_id}", 30, 3600, response)
-    config = body.model_dump(mode="json", exclude={"report_type"})
+    config = body.model_dump(mode="json", exclude={"report_type"}) | {"masked": hides_identifiers(p)}
     job = ScanJob(id=uuid.uuid4(), organization_id=p.org_id, engine="reports", job_type=body.report_type, target_summary=TEMPLATES[body.report_type], authorized_by=p.user_id, config_json=config)  # fmt: skip
     db.add(job)
     await db.flush()
@@ -116,6 +117,8 @@ async def export(report_id: uuid.UUID, p: Allow("reports:read"), db: TenantDb):
     job = await get_job(db, report_id, "reports")
     if NEEDS.get(job.job_type, "platform:admin") not in p.permissions:
         raise forbidden("Your role cannot read the data in this report.")
+    if hides_identifiers(p) and not job.config_json.get("masked"):
+        raise forbidden("This report names people. Create your own copy, which masks them.", "MASKED_COPY_REQUIRED")
     if job.status != "completed" or not job.artifact_storage_key:
         raise ApiError(409, "REPORT_NOT_READY", "This report is not ready yet.")
     if not await storage.exists("reports", job.artifact_storage_key):

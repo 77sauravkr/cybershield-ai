@@ -13,6 +13,7 @@ from app.core.context import envelope, utcnow
 from app.core.deps import CurrentUser, TenantDb, check_mfa
 from app.core.exceptions import forbidden, not_found
 from app.core.pagination import paginate
+from app.core.privacy_filter import mask_emails
 from app.core.redis import get_redis
 from app.core.security import sha256_hex
 from app.db.models import Notification, NotificationPreference
@@ -136,6 +137,7 @@ async def live_events(socket: WebSocket, ticket: str = ""):
         return
     claims = json.loads(raw)
     permissions = set(claims["permissions"])
+    masked = claims.get("masked", False)
     await socket.accept()
     pubsub = get_redis().pubsub()
     await pubsub.subscribe(f"org:{claims['org_id']}:live_stream")
@@ -165,7 +167,7 @@ async def live_events(socket: WebSocket, ticket: str = ""):
             if message:
                 body = json.loads(message["data"])
                 if visible(body, claims["user_id"], permissions):
-                    await socket.send_json(body)
+                    await socket.send_json(mask_emails(body) if masked else body)
 
     await socket.send_json({"type": "ready", "payload": {"server_time": utcnow().isoformat()}})
     tasks = [asyncio.create_task(reader()), asyncio.create_task(writer())]

@@ -39,7 +39,11 @@ async def run_drift() -> dict[str, Any]:
                 labels[model_id][0] += n
                 labels[model_id][1] += n if label in ("false_positive", "legitimate_exception") else 0
     for model in models:
-        baseline = json.loads((artifact_folder(model.model_name, model.version) / "manifest.json").read_text())["drift_baseline"]  # fmt: skip
+        try:
+            baseline = json.loads((artifact_folder(model.model_name, model.version) / "manifest.json").read_text())["drift_baseline"]  # fmt: skip
+        except (OSError, KeyError, ValueError):  # one broken model must not stop the check of the others
+            out[f"{model.model_name}:{model.version}"] = "artifact_unavailable"
+            continue
         features = []
         for name, base in baseline.items():
             values = samples[model.id].get(name, [])

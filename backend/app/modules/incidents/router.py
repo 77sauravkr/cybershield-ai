@@ -14,7 +14,7 @@ from app.core.context import envelope, utcnow
 from app.core.deps import Allow, Principal, TenantDb
 from app.core.exceptions import ApiError, forbidden, invalid, not_found
 from app.core.pagination import paginate
-from app.core.privacy_filter import find_violation
+from app.core.privacy_filter import find_violation, for_reader
 from app.core.rate_limit import enforce
 from app.db.models import (
     Asset,
@@ -178,7 +178,7 @@ async def listing(p: Allow("incidents:read"), db: TenantDb, status: str | None =
         stmt = stmt.where(Incident.title.icontains(search, autoescape=True) | Incident.incident_number.icontains(search, autoescape=True))  # fmt: skip
     rows, page = await paginate(db, stmt, Incident.created_at, Incident.id, cursor, limit)
     names = await names_of(db, {r.assigned_to for r in rows})
-    return envelope([view(r, names) for r in rows], page)
+    return envelope(for_reader(p, [view(r, names) for r in rows]), page)
 
 
 @router.get("/incidents/{incident_id}")
@@ -196,7 +196,7 @@ async def detail(incident_id: uuid.UUID, p: Allow("incidents:read"), db: TenantD
 
     data["brief"] = json.loads(incident.ai_investigation_brief) if incident.ai_investigation_brief else None
     data["pivots"] = [{"label": f"Transfers of {incident.primary_entity} within 24 hours", "href": f"/fraudsense?account={incident.primary_entity}"}, {"label": f"Sign-ins of {incident.primary_entity}", "href": f"/bankshield?actor={incident.primary_entity}"}] if incident.primary_entity and incident.asset_id is None else []  # fmt: skip
-    return envelope(data)
+    return envelope(for_reader(p, data))
 
 
 @router.patch("/incidents/{incident_id}/assign")

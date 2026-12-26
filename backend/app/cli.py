@@ -70,7 +70,7 @@ async def main() -> int:
         print(__doc__)
         return 2
     setup_logging("cli", "INFO")
-    result = await COMMANDS[sys.argv[1]](*sys.argv[2:])
+    result = await COMMANDS[sys.argv[1]](*sys.argv[2:])  # type: ignore[operator]
     print(result)
     await dispose_engine()
     broken = [k for k, v in result.items() if isinstance(v, dict) and v.get("valid") is False] if isinstance(result, dict) else []  # fmt: skip

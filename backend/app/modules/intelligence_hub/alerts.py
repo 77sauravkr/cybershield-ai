@@ -41,7 +41,7 @@ async def _dedup_anchor(org_id: Any, rule: str, target: str, at: datetime, windo
     anchor = await get_redis().set(key, at.isoformat(), nx=True, get=True, ex=window)
     if anchor:
         await get_redis().expire(key, window)
-    return anchor or at.isoformat()
+    return str(anchor or at.isoformat())
 
 
 async def raise_alert(

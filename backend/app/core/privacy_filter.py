@@ -65,3 +65,30 @@ def strip_secrets(payload: dict[str, Any], allowed: set[str]) -> dict[str, Any]:
 def reject(kind: str, path: str, code: str) -> ApiError:
     what = "a credential field" if kind == "credential_key" else "what looks like a payment card number"
     return ApiError(422, code, f"The payload contains {what}, so it was not stored.", [{"field": path, "issue": kind}])
+
+
+EMAIL = re.compile(r"\b([A-Za-z0-9._%+-]{1,64})@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b")
+
+
+def mask_email(address: str) -> str:
+    local, _, domain = address.partition("@")
+    return f"{local[:2]}{'*' * max(3, len(local) - 2)}@{domain}"
+
+
+def hides_identifiers(principal: Any) -> bool:
+    return "auditor_readonly" in principal.roles and principal.org_settings.get("mask_identifiers_for_auditor", True)
+
+
+def mask_emails(value: Any) -> Any:
+    if isinstance(value, str):
+        return EMAIL.sub(lambda m: mask_email(m.group(0)), value)
+    if isinstance(value, dict):
+        return {k: mask_emails(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [mask_emails(v) for v in value]
+    return value
+
+
+def for_reader(principal: Any, value: Any) -> Any:
+    """Compliance readers see masked work emails everywhere, including titles, evidence and briefs."""
+    return mask_emails(value) if hides_identifiers(principal) else value

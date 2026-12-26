@@ -69,7 +69,7 @@ class RedisStreamsBus(EventBus):
             pending = await redis.xpending_range(stream, group, min=rows[0][0], max=rows[-1][0], count=count, consumername=consumer)  # fmt: skip
             deliveries = {p["message_id"]: p["times_delivered"] for p in pending}
         else:
-            reply = await redis.xreadgroup(group, consumer, {stream: ">"}, count=count, block=block_ms or None)
+            reply: Any = await redis.xreadgroup(group, consumer, {stream: ">"}, count=count, block=block_ms or None)
             rows = reply[0][1] if reply else []
         return [Message(i, json.loads(f["b"]), deliveries.get(i, 1)) for i, f in rows]
 
@@ -138,7 +138,7 @@ class KafkaEventBus(EventBus):
             return 0
         parts = list(client.assignment())
         ends = await client.end_offsets(parts)
-        return sum(ends[p] - (await client.committed(p) or 0) for p in parts)
+        return sum([ends[p] - (await client.committed(p) or 0) for p in parts])
 
     async def close(self) -> None:
         for client in self._consumers.values():

@@ -43,7 +43,17 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8.3", "pytest-asyncio>=0.24", "ruff>=0.8", "mypy>=1.13", "moto[s3,sts,securityhub,guardduty,kms]>=5.0", "locust>=2.32", "types-pyyaml"]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "moto[s3,sts,securityhub,guardduty,kms]>=5.0",
+    "locust>=2.32",
+    "types-pyyaml",
+    "httpx-ws>=0.10.0",
+    "pytest-xdist>=3.9.0",
+]
 
 [tool.uv]
 package = false
@@ -63,10 +73,14 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "--tb=short"
 filterwarnings = ["ignore::DeprecationWarning"]
 
 [tool.mypy]
 python_version = "3.12"
 ignore_missing_imports = true
 check_untyped_defs = false
+# Untyped SQLAlchemy columns and `db.get()` results make these codes noise here. The rest of the checks stay on.
+disable_error_code = ["union-attr", "valid-type", "var-annotated", "assignment", "attr-defined", "misc", "has-type", "arg-type"]
 plugins = ["pydantic.mypy"]

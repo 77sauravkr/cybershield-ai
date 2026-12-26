@@ -9,7 +9,7 @@ def bin_edges(values: np.ndarray, bins: int = 10) -> list[float]:
 
 def histogram(values: np.ndarray, edges: list[float]) -> list[float]:
     counts = np.bincount(np.searchsorted(edges, values, side="right"), minlength=len(edges) + 1)
-    return (counts / max(counts.sum(), 1)).tolist()
+    return (counts / max(int(counts.sum()), 1)).tolist()
 
 
 def psi(expected: list[float], actual: list[float]) -> float:

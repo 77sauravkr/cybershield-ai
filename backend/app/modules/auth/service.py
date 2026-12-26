@@ -378,8 +378,8 @@ async def revoke_session(user_id: uuid.UUID, family: uuid.UUID) -> None:
         await audit(db, "auth.session.revoked", "user_session", family, actor_id=user_id)
 
 
-async def ws_ticket(user_id: uuid.UUID, org_id: uuid.UUID, permissions: set[str], family: str | None) -> str:
+async def ws_ticket(user_id: uuid.UUID, org_id: uuid.UUID, permissions: set[str], family: str | None, masked: bool = False) -> str:
     ticket = secrets.token_urlsafe(32)
-    payload = {"user_id": str(user_id), "org_id": str(org_id), "permissions": sorted(permissions), "family": family}
+    payload = {"user_id": str(user_id), "org_id": str(org_id), "permissions": sorted(permissions), "family": family, "masked": masked}
     await get_redis().set(f"ws_ticket:{sec.sha256_hex(ticket)}", json.dumps(payload), ex=30)
     return ticket

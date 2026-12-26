@@ -58,17 +58,18 @@ async def _seed(org: uuid.UUID, user: uuid.UUID | None) -> dict[str, Any]:
             db.add(row)
             return row
 
-        platform = asset("Demo payments platform", "web_application", criticality="critical")
+        platform = asset("Demo payments platform", "application", criticality="critical")
         await db.flush()
-        api = asset("Demo payments API", "api", platform.id, "critical")
+        api = asset("Demo payments API", "api_service", platform.id, "critical")
         site = asset(host, "domain", platform.id)
         asset("Demo DevOps team", "identity_group", platform.id, exposure="internal", members=["usr_demo_devops", f"devops-lead@{host}"])  # fmt: skip
-        netbank = asset("Demo net banking", "web_application", criticality="critical")
-        portal = asset("Demo partner portal", "web_application", criticality="medium", exposure="partner_facing")
+        netbank = asset("Demo net banking", "application", criticality="critical")
+        portal = asset("Demo partner portal", "application", criticality="medium", exposure="partner_facing")
         repo = asset("Demo portal repository", "repository", portal.id, "medium", "internal")
         await db.flush()
         domain = Domain(id=uuid.uuid4(), organization_id=org, asset_id=site.id, domain_name=host, verification_method="dns_txt", verification_token="demo", verification_status="verified", verified_at=now, is_synthetic=True)  # noqa: S106  # fmt: skip
         db.add(domain)
+        await db.flush()
         base, ends = f"https://api.{host}", []
         for method, path, auth in (("GET", "/v1/accounts/{accountId}", "bearer"), ("POST", "/v1/transfers", "bearer"), ("GET", "/v1/statements/{statementId}", "bearer"), ("GET", "/v1/status", "none")):  # fmt: skip
             row = ApiEndpoint(id=uuid.uuid4(), organization_id=org, asset_id=api.id, domain_id=domain.id, method=method, path_pattern=path, base_url=base, auth_scheme=auth, is_internet_facing=True, last_scanned_at=now)  # fmt: skip

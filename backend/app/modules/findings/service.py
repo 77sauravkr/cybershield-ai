@@ -3,7 +3,6 @@
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
@@ -15,31 +14,9 @@ from app.core.context import utcnow
 from app.core.security import sha256_hex
 from app.db.models import ApiEndpoint, Asset, RemediationTask, ScanJob, Vulnerability
 from app.db.session import db_session
+from app.modules.findings.model import Finding as Finding
+from app.modules.findings.model import severity_from_cvss as severity_from_cvss
 from app.modules.intelligence_hub.alerts import publish_live, raise_alert
-
-
-@dataclass
-class Finding:
-    vuln_type: str
-    title: str
-    severity: str
-    priority: float
-    remediation: str
-    key: str  # what makes this finding the same one on the next scan
-    rule: str = ""
-    cve_id: str | None = None
-    owasp: str | None = None
-    package: str | None = None
-    installed: str | None = None
-    fixed: str | None = None
-    cvss: float | None = None
-    kev: bool = False
-    endpoint_id: uuid.UUID | None = None
-    evidence: dict[str, Any] = field(default_factory=dict)
-
-
-def severity_from_cvss(score: float) -> str:
-    return "critical" if score >= 9 else "high" if score >= 7 else "medium" if score >= 4 else "low"
 
 
 def patch_priority(cvss: float, kev: bool, internet_facing: bool) -> float:
