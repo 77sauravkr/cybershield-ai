@@ -27,3 +27,13 @@ variable "secret_version" {
   type    = number
   default = 1
 }
+variable "registry_reader_accounts" {
+  description = "AWS account ids that may pull this environment's images (staging lists production)."
+  type        = list(string)
+  default     = []
+}
+variable "source_registry_account" {
+  description = "AWS account id whose images this environment copies (production names staging). Empty means none."
+  type        = string
+  default     = ""
+}

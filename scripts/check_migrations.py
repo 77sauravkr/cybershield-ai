@@ -5,26 +5,14 @@ The database name must contain "test"; its contents are dropped.
 """
 
 import asyncio
-import subprocess
+import subprocess  # nosec B404
 import sys
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.config import get_settings
-
-# Tables with an organisation column that PostgreSQL must guard. Partitions inherit their parent's policies through it.
-GAPS = """
-SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
-JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'organization_id' AND NOT a.attisdropped
-WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition
-  AND NOT (c.relrowsecurity AND c.relforcerowsecurity AND EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid))
-"""
-OPEN_PARTITIONS = """
-SELECT c.relname FROM pg_class c WHERE c.relispartition AND c.relkind = 'r'
-  AND has_table_privilege('cybershield_app', c.oid, 'SELECT') AND NOT c.relrowsecurity
-"""
-POWERS = "SELECT rolname FROM pg_roles WHERE rolname IN ('cybershield_app', 'cybershield_migrator') AND (rolsuper OR rolbypassrls)"
+from app.db.isolation import CHECKS
 
 
 async def main() -> int:
@@ -37,13 +25,13 @@ async def main() -> int:
         await db.execute(text("CREATE SCHEMA public"))
         await db.execute(text("GRANT USAGE ON SCHEMA public TO PUBLIC"))
     for step in (["upgrade", "head"], ["downgrade", "base"], ["upgrade", "head"]):
-        done = subprocess.run([sys.executable, "-m", "alembic", *step], capture_output=True, text=True)  # noqa: ASYNC221
+        done = subprocess.run([sys.executable, "-m", "alembic", *step], capture_output=True, text=True)  # noqa: S603, ASYNC221
         if done.returncode:
             print(f"alembic {' '.join(step)} failed:\n{done.stderr[-3000:]}")
             return 1
     problems = []
     async with engine.connect() as db:
-        for label, query in (("no forced row level security", GAPS), ("partition readable directly", OPEN_PARTITIONS), ("role can bypass isolation", POWERS)):
+        for label, query in CHECKS:
             problems += [f"{name}: {label}" for name in (await db.execute(text(query))).scalars()]
     await engine.dispose()
     print("\n".join(problems) or "Migrations run both ways and every tenant table is isolated.")

@@ -15,7 +15,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import Float, bindparam, cast, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,7 +25,7 @@ from app.core.context import correlation_id, log_org_id, utcnow
 from app.core.event_bus import DLQ, EVENTS, TRANSACTIONS, Message, get_bus
 from app.core.logging import setup_logging
 from app.core.metrics import EVENTS_DLQ, EVENTS_PROCESSED, ML_LATENCY, PIPELINE_LATENCY, STREAM_LAG
-from app.core.redis import get_redis
+from app.core.redis import get_redis, is_outage
 from app.db.models import Asset, ExposedAsset, ModelPrediction, RiskScore, SecurityEvent
 from app.db.session import db_session
 from app.ml.rules_hybrid import severity_for
@@ -81,9 +81,10 @@ async def process_events(org_id: uuid.UUID, bodies: list[dict[str, Any]]) -> int
                 event["device_fingerprint_hash"] = sha256_hex(f"{event['user_agent']}|{event['geo'].get('asn')}")
         assets = await _assets(db, {e["asset_name"] for e in events if e["asset_name"]})
         exposed = {r for r in (await db.execute(select(ExposedAsset.asset_id).where(ExposedAsset.remediation_status == "open", ExposedAsset.asset_id.is_not(None)).distinct())).scalars()}  # fmt: skip
-        rows = []
+        rows, bursts = [], {}
+        intel = {ip: await ip_reputation(db, ip) for ip in {e["source_ip"] for e in events if e["source_ip"]}}
         for event in sorted(events, key=lambda e: e["occurred_at"]):
-            event["intel"] = await ip_reputation(db, event["source_ip"]) if event["source_ip"] else {"score": None, "tags": []}  # fmt: skip
+            event["intel"] = intel.get(event["source_ip"], {"score": None, "tags": []})
             event["asset_id"], event["criticality"] = assets.get(event["asset_name"], (None, None))
             rows.append(event)
         inserted = set(
@@ -114,6 +115,7 @@ async def process_events(org_id: uuid.UUID, bodies: list[dict[str, Any]]) -> int
             if event["event_type"] in SCORED:
                 result = await score_event(db, org_id, event, event["criticality"], 20.0 if event["asset_id"] in exposed else 0.0)  # fmt: skip
                 raised += await _alerts_for(db, org_id, event, result)
+                _collect_bursts(bursts, event, result)
                 worst = max([result["score"], *(b["score"] for b in result["bursts"])])
                 if result["prediction"]:
                     ML_LATENCY.labels("bankshield").observe(result["prediction"].inference_ms / 1000)
@@ -129,10 +131,14 @@ async def process_events(org_id: uuid.UUID, bodies: list[dict[str, Any]]) -> int
                         for mid, p, stage in [(result["champion_id"], result["prediction"], "production"), *((i, p, "shadow") for i, p in result["shadow"])]
                     ]  # fmt: skip
             live.append(_live_view(event, result))
-        for event, worst in updates:
-            await db.execute(
-                SecurityEvent.__table__.update().where(SecurityEvent.id == uuid.UUID(event["id"]), SecurityEvent.occurred_at == event["occurred_at"])
-                .values(severity=severity_for(worst), normalized_attributes=SecurityEvent.normalized_attributes.op("||")(func.jsonb_build_object("risk_score", worst)))
+        for burst in bursts.values():
+            raised += [a for a in [await raise_alert(db, org_id, **burst)] if a]
+        if updates:
+            table = SecurityEvent.__table__
+            await (await db.connection()).execute(
+                table.update().where(table.c.id == bindparam("e_id"), table.c.occurred_at == bindparam("e_at"))
+                .values(severity=bindparam("e_severity"), normalized_attributes=table.c.normalized_attributes.op("||")(func.jsonb_build_object("risk_score", cast(bindparam("e_score"), Float)))),
+                [{"e_id": uuid.UUID(e["id"]), "e_at": e["occurred_at"], "e_severity": severity_for(worst), "e_score": worst} for e, worst in updates],
             )  # fmt: skip
         if scores:
             await db.execute(insert(RiskScore), scores)
@@ -195,13 +201,26 @@ async def _push_live(org_id: uuid.UUID, live: list[dict[str, Any]]) -> None:
     await publish_live(org_id, "ingest_rate", {"count": len(live), "at": utcnow()})
 
 
+def _collect_bursts(bursts: dict[tuple[str, str], dict[str, Any]], event: dict[str, Any], result: dict[str, Any]) -> None:
+    """Hundreds of events in one batch can belong to one attack. They fold into one alert write: worst score, highest count."""
+    for burst in result["bursts"]:
+        hit, key = burst["hit"], (burst["hit"].code, burst["target"])
+        old = bursts.get(key)
+        if old is None or burst["score"] >= old["score"]:
+            bursts[key] = {
+                "engine": "bankshield", "rule": hit.code, "target": burst["target"], "title": burst["title"], "description": hit.reason + ".", "score": burst["score"],
+                "confidence": min(0.99, 0.7 + burst["count"] / 100), "explanation": {**burst["detail"], "actor_ref": event["actor_ref"], "source_ip": event["source_ip"]},
+                "asset_id": event["asset_id"], "synthetic": event["is_synthetic"], "evidence": old["evidence"] if old else [], "occurrences": old["occurrences"] if old else 0,
+            }  # fmt: skip
+        now = bursts[key]
+        now["evidence"] = [*now["evidence"], event["id"]][:50]
+        now["occurrences"], now["at"] = max(now["occurrences"], burst["count"]), event["occurred_at"]
+
+
 async def _alerts_for(db: AsyncSession, org_id: uuid.UUID, event: dict[str, Any], result: dict[str, Any]) -> list[Any]:
     out = []
     prediction = result["prediction"]
     base = {"asset_id": event["asset_id"], "at": event["occurred_at"], "evidence": [event["id"]], "synthetic": event["is_synthetic"], "engine": "bankshield"}  # fmt: skip
-    for burst in result["bursts"]:
-        hit = burst["hit"]
-        out.append(await raise_alert(db, org_id, rule=hit.code, target=burst["target"], title=burst["title"], description=hit.reason + ".", score=burst["score"], confidence=min(0.99, 0.7 + burst["count"] / 100), explanation={**burst["detail"], "actor_ref": event["actor_ref"], "source_ip": event["source_ip"]}, occurrences=burst["count"], **base))  # fmt: skip
     if result["hits"] and result["score"] >= 60:
         top = max(result["hits"], key=lambda h: h.score)
         titles = {
@@ -230,16 +249,16 @@ async def handle(stream: str, messages: list[Message]) -> None:
         correlation_id.set(batch[0].body.get("correlation_id", ""))
         try:
             await worker(uuid.UUID(org), [m.body for m in batch])
-        except (ConnectionError, OSError):
-            raise  # infrastructure trouble: leave everything unacknowledged and try again
-        except Exception:
+        except Exception as failure:
+            if is_outage(failure):
+                raise  # leave everything unacknowledged and try again
             log.exception("batch_failed_retrying_individually")
             for message in batch:
                 try:
                     await worker(uuid.UUID(org), [message.body])
-                except (ConnectionError, OSError):
-                    raise
                 except Exception as exc:
+                    if is_outage(exc):
+                        raise
                     log.exception("message_dead_lettered")
                     EVENTS_DLQ.inc()
                     await get_redis().xadd(DLQ, {"stream": stream, "org_id": org, "error": type(exc).__name__, "b": json.dumps(message.body)}, maxlen=100_000)  # fmt: skip

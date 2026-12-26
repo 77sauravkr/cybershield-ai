@@ -37,6 +37,8 @@ module "platform" {
   github_repository           = var.github_repository
   create_github_oidc_provider = var.create_github_oidc_provider
   secret_version              = var.secret_version
+  registry_reader_accounts    = var.registry_reader_accounts
+  source_registry_account     = var.source_registry_account
   vpc_cidr                    = "10.30.0.0/16"
   az_count                    = 2
   single_nat                  = true

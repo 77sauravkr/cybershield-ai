@@ -39,3 +39,11 @@ variable "create_github_oidc_provider" {
   description = "An AWS account can hold only one GitHub identity provider; set false when it already exists."
   type        = bool
 }
+variable "registry_reader_accounts" {
+  description = "AWS account ids that may pull this environment's images (staging lists production)."
+  type        = list(string)
+}
+variable "source_registry_account" {
+  description = "AWS account id whose images this environment copies (production names staging). Empty means none."
+  type        = string
+}

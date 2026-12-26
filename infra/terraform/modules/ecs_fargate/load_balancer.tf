@@ -1,3 +1,5 @@
+# The one public entrance, behind the web application firewall.
+#trivy:ignore:AWS-0053
 resource "aws_lb" "this" {
   name                       = var.name
   load_balancer_type         = "application"

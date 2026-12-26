@@ -1,0 +1,118 @@
+name: Build and deploy
+# Every merge to main goes to staging. Production starts only after someone approves it on the "production" environment
+# (Settings > Environments > production > Required reviewers). Setup: docs/runbooks/first-deploy.md
+on:
+  push:
+    branches: [main]
+    paths: [backend/**, frontend/**, agent/**, .github/workflows/cd-deploy.yml]
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: deploy, cancel-in-progress: false }
+env:
+  AWS_REGION: ap-south-1
+  TAG: ${{ github.sha }}
+  TRIVY: aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+  ZAP: zaproxy/zap-stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
+
+jobs:
+  build:
+    # Built once in the staging account's registry, signed, then promoted unchanged to production.
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    environment: staging
+    timeout-minutes: 45
+    permissions: { contents: read, id-token: write }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with: { role-to-assume: "${{ vars.DEPLOY_ROLE_ARN }}", aws-region: "${{ env.AWS_REGION }}" }
+      - uses: sigstore/cosign-installer@v4
+      - name: Build
+        run: |
+          docker build -t cybershield-backend backend
+          docker build -t cybershield-scanner -f backend/Dockerfile.scanner backend
+          docker build -t cybershield-frontend frontend
+          docker build -t cybershield-agent -f agent/Dockerfile .
+      - name: Scan, list the contents, push and sign
+        env: { REGISTRY: "${{ vars.ECR_REGISTRY }}" }
+        run: |
+          aws ecr get-login-password | docker login --username AWS --password-stdin "${REGISTRY%%/*}"
+          trivy() { docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/out" "$TRIVY" "$@"; }
+          for image in backend frontend agent scanner; do
+            trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --skip-files usr/local/bin/trivy "cybershield-$image"
+            trivy image --format cyclonedx --output "/out/$image.cdx.json" "cybershield-$image"
+            docker tag "cybershield-$image" "$REGISTRY/$image:$TAG"
+            docker push "$REGISTRY/$image:$TAG"
+            ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$REGISTRY/$image:$TAG")
+            cosign sign --yes "$ref"
+            cosign attest --yes --type cyclonedx --predicate "$image.cdx.json" "$ref"
+          done
+      - uses: actions/upload-artifact@v6
+        with: { name: sbom, path: "*.cdx.json" }
+
+  staging:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: { name: staging, url: "${{ vars.APP_URL }}" }
+    timeout-minutes: 90
+    permissions: { contents: read, id-token: write }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with: { role-to-assume: "${{ vars.DEPLOY_ROLE_ARN }}", aws-region: "${{ env.AWS_REGION }}" }
+      - name: Migrate and deploy
+        run: uv run --no-project --with boto3 python scripts/deploy_ecs.py cybershield-staging "$TAG"
+      - name: Smoke test
+        run: scripts/smoke.sh "${{ vars.APP_URL }}"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: Every screen in Chromium and Firefox, against the staging demo workspace
+        working-directory: frontend
+        env: { CI: "1", BASE_URL: "${{ vars.APP_URL }}", DEMO_JSON: "${{ secrets.STAGING_DEMO_JSON }}" }
+        run: |
+          printf '%s' "$DEMO_JSON" > /tmp/demo.json
+          npm ci && npx playwright install --with-deps chromium firefox
+          DEMO_FILE=/tmp/demo.json npx playwright test screens
+      - name: ZAP baseline scan
+        run: |
+          mkdir zap && chmod 777 zap
+          docker run --rm -v "$PWD/zap:/zap/wrk" "$ZAP" zap-baseline.py -t "${{ vars.APP_URL }}" -m 2 -r report.html -I
+      - name: Short load test
+        working-directory: backend
+        env: { LOAD_API_KEY: "${{ secrets.STAGING_LOAD_API_KEY }}", DEMO_JSON: "${{ secrets.STAGING_DEMO_JSON }}" }
+        run: |
+          printf '%s' "$DEMO_JSON" > /tmp/demo.json
+          uv sync --frozen && DEMO_FILE=/tmp/demo.json LOAD_EPS=100 uv run locust -f tests/load/locustfile.py --headless -u 25 -r 5 -t 2m --host "${{ vars.APP_URL }}"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with: { name: staging-reports, path: "zap/\nfrontend/test-results/" }
+
+  production:
+    needs: staging
+    runs-on: ubuntu-24.04
+    environment: { name: production, url: "${{ vars.APP_URL }}" } # waits here for a reviewer
+    timeout-minutes: 90
+    permissions: { contents: read, id-token: write }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: sigstore/cosign-installer@v4
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with: { role-to-assume: "${{ vars.DEPLOY_ROLE_ARN }}", aws-region: "${{ env.AWS_REGION }}" }
+      - name: Copy the tested images across and check their signatures
+        env: { FROM: "${{ vars.STAGING_ECR_REGISTRY }}", TO: "${{ vars.ECR_REGISTRY }}" }
+        run: |
+          for registry in "${FROM%%/*}" "${TO%%/*}"; do aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"; done
+          for image in backend scanner frontend agent; do
+            cosign copy "$FROM/$image:$TAG" "$TO/$image:$TAG" # copies the signature and contents list too
+            cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity "https://github.com/${{ github.repository }}/.github/workflows/cd-deploy.yml@refs/heads/main" "$TO/$image:$TAG" > /dev/null
+          done
+      - name: Migrate and deploy blue/green
+        run: uv run --no-project --with boto3 python scripts/deploy_ecs.py cybershield-production "$TAG"
+      - name: Smoke test
+        run: scripts/smoke.sh "${{ vars.APP_URL }}"

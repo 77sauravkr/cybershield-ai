@@ -12,6 +12,7 @@ from app.core.audit import audit
 from app.core.context import envelope, utcnow
 from app.core.deps import CurrentUser, TenantDb, check_mfa
 from app.core.exceptions import forbidden, not_found
+from app.core.live_hub import live_hub
 from app.core.pagination import paginate
 from app.core.privacy_filter import mask_emails
 from app.core.redis import get_redis
@@ -139,20 +140,20 @@ async def live_events(socket: WebSocket, ticket: str = ""):
     permissions = set(claims["permissions"])
     masked = claims.get("masked", False)
     await socket.accept()
-    pubsub = get_redis().pubsub()
-    await pubsub.subscribe(f"org:{claims['org_id']}:live_stream")
-
     async def reader() -> None:
         with contextlib.suppress(WebSocketDisconnect, RuntimeError):
             while True:
                 await socket.receive_text()
 
-    async def writer() -> None:
+    async def writer(queue: asyncio.Queue[str]) -> None:
         from app.core.deps import _user_policy
 
         checked, idle = asyncio.get_running_loop().time(), 0
         while True:
-            message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+            try:
+                message = await asyncio.wait_for(queue.get(), 1.0)
+            except TimeoutError:
+                message = None
             now = asyncio.get_running_loop().time()
             if now - checked > 5:  # suspended users and ended sessions lose the stream within seconds
                 checked, idle = now, idle + 1
@@ -165,18 +166,21 @@ async def live_events(socket: WebSocket, ticket: str = ""):
                 if idle % 4 == 0:
                     await socket.send_json({"type": "ping", "payload": {}})
             if message:
-                body = json.loads(message["data"])
+                body = json.loads(message)
                 if visible(body, claims["user_id"], permissions):
                     await socket.send_json(mask_emails(body) if masked else body)
 
-    await socket.send_json({"type": "ready", "payload": {"server_time": utcnow().isoformat()}})
-    tasks = [asyncio.create_task(reader()), asyncio.create_task(writer())]
-    try:
-        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-    finally:
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        await pubsub.aclose()  # type: ignore[no-untyped-call]
+    async with live_hub().listen(f"org:{claims['org_id']}:live_stream") as queue:
+        tasks = []
+        try:
+            await socket.send_json({"type": "ready", "payload": {"server_time": utcnow().isoformat()}})
+            tasks = [asyncio.create_task(reader()), asyncio.create_task(writer(queue))]
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        except WebSocketDisconnect:
+            pass
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
         with contextlib.suppress(RuntimeError, WebSocketDisconnect):
             await socket.close()

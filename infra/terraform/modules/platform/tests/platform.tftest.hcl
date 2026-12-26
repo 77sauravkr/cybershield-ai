@@ -5,20 +5,28 @@ mock_provider "aws" {
 mock_provider "tls" {}
 
 variables {
-  environment        = "production"
-  domain_name        = "app.example.com"
-  route53_zone_id    = "Z0000000"
-  email_from         = "no-reply@example.com"
-  vpc_cidr           = "10.40.0.0/16"
-  az_count           = 2
-  single_nat         = false
-  multi_az           = true
-  db_instance_class  = "db.r7g.large"
-  db_storage_gb      = 200
-  max_db_connections = 700
-  redis_node_type    = "cache.r7g.large"
-  evidence_lock_days = 180
-  object_lock_mode   = "COMPLIANCE"
+  environment              = "production"
+  domain_name              = "app.example.com"
+  route53_zone_id          = "Z0000000"
+  email_from               = "no-reply@example.com"
+  vpc_cidr                 = "10.40.0.0/16"
+  az_count                 = 2
+  single_nat               = false
+  multi_az                 = true
+  db_instance_class        = "db.r7g.large"
+  db_storage_gb            = 200
+  max_db_connections       = 700
+  redis_node_type          = "cache.r7g.large"
+  evidence_lock_days       = 180
+  object_lock_mode         = "COMPLIANCE"
+  github_repository        = "org/repo"
+  registry_reader_accounts = ["222222222222"]
+  source_registry_account  = "333333333333"
+  opensearch_enabled       = true
+  opensearch_password      = "Not-A-Real-One-1"
+  alarm_emails             = ["a@example.com"]
+  pager_enabled            = true
+  pager_url                = "https://events.example.com/x"
   sizes = {
     api            = { cpu = 1024, memory = 2048, min = 2, max = 10 }
     frontend       = { cpu = 256, memory = 512, min = 2, max = 4 }

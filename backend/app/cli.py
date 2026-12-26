@@ -1,4 +1,4 @@
-"""Operator commands: `python -m app.cli db-roles | bootstrap | make-admin <email> | feeds | seed <org-slug> | verify-audit | buckets`."""
+"""Operator commands: `python -m app.cli db-roles | bootstrap | make-admin <email> | feeds | seed <org-slug> | verify-audit | verify-restore | buckets`."""
 
 import asyncio
 import sys
@@ -94,6 +94,21 @@ async def verify_audit() -> Any:
     return out
 
 
+async def verify_restore() -> Any:
+    """Checks a restored copy. RESTORED_HOST swaps only the host, so the copy is reached with the live logins."""
+    import os
+
+    from sqlalchemy.engine import make_url
+
+    from app.core.config import get_settings
+    from app.db.isolation import verify_restore as check
+
+    if host := os.environ.get("RESTORED_HOST"):
+        s = get_settings()
+        s.database_url = make_url(s.database_url).set(host=host).render_as_string(hide_password=False)
+    return await check()
+
+
 async def buckets() -> list[str]:
     """Creates missing buckets on a local MinIO. On AWS, Terraform owns the buckets."""
     from app.core.storage import create_missing_buckets
@@ -101,7 +116,7 @@ async def buckets() -> list[str]:
     return await asyncio.to_thread(create_missing_buckets)
 
 
-COMMANDS = {"db-roles": db_roles, "buckets": buckets, "bootstrap": bootstrap, "make-admin": make_admin, "feeds": feeds, "seed": seed, "verify-audit": verify_audit}  # fmt: skip
+COMMANDS = {"db-roles": db_roles, "buckets": buckets, "bootstrap": bootstrap, "make-admin": make_admin, "feeds": feeds, "seed": seed, "verify-audit": verify_audit, "verify-restore": verify_restore}  # fmt: skip
 
 
 async def main() -> int:
@@ -112,6 +127,8 @@ async def main() -> int:
     result = await COMMANDS[sys.argv[1]](*sys.argv[2:])  # type: ignore[operator]
     print(result)
     await dispose_engine()
+    if isinstance(result, dict) and result.get("valid") is False:
+        return 1
     broken = [k for k, v in result.items() if isinstance(v, dict) and v.get("valid") is False] if isinstance(result, dict) else []  # fmt: skip
     return 1 if broken else 0
 

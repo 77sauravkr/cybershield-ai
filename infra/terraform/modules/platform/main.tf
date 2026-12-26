@@ -79,6 +79,8 @@ module "services" {
   protect                     = true
   github_repository           = var.github_repository
   create_github_oidc_provider = var.create_github_oidc_provider
+  registry_reader_accounts    = var.registry_reader_accounts
+  source_registry_account     = var.source_registry_account
   secret_arns                 = [for k in ["database", "redis-url", "jwt", "integrations"] : aws_secretsmanager_secret.this[k].arn]
   secrets = merge(
     {

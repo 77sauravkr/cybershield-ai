@@ -3,3 +3,4 @@ route53_zone_id   = "Z0123456789"
 email_from        = "CYBERSHIELD AI <no-reply@example.com>"
 alarm_emails      = ["security-team@example.com"]
 github_repository = "your-org/cybershield-ai"
+registry_reader_accounts = ["222222222222"] # the production account

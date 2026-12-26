@@ -126,7 +126,9 @@ resource "aws_iam_role_policy" "deploy" {
   role  = aws_iam_role.deploy[0].id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat(var.source_registry_account == "" ? [] : [
+      { Effect = "Allow", Action = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:DescribeImages"], Resource = "arn:aws:ecr:${local.region}:${var.source_registry_account}:repository/cybershield-*" },
+      ], [
       { Effect = "Allow", Action = "ecr:GetAuthorizationToken", Resource = "*" },
       { Effect = "Allow", Action = ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:CompleteLayerUpload", "ecr:DescribeImages", "ecr:GetDownloadUrlForLayer", "ecr:InitiateLayerUpload", "ecr:PutImage", "ecr:UploadLayerPart"], Resource = [for r in aws_ecr_repository.this : r.arn] },
       { Effect = "Allow", Action = ["ecs:DescribeTaskDefinition", "ecs:RegisterTaskDefinition", "ecs:TagResource"], Resource = "*" }, # these calls accept no narrower scope
@@ -135,6 +137,6 @@ resource "aws_iam_role_policy" "deploy" {
       { Effect = "Allow", Action = ["ecs:DescribeTasks", "ecs:StopTask"], Resource = "arn:aws:ecs:${local.region}:${local.account}:task/${var.name}/*" },
       { Effect = "Allow", Action = "iam:PassRole", Resource = concat([for r in aws_iam_role.task : r.arn], [for r in aws_iam_role.execution : r.arn]), Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } } },
       { Effect = "Allow", Action = "iam:PassRole", Resource = aws_iam_role.traffic.arn, Condition = { StringEquals = { "iam:PassedToService" = "ecs.amazonaws.com" } } },
-    ]
+    ])
   })
 }

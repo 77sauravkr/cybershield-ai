@@ -43,6 +43,16 @@ resource "aws_ecr_lifecycle_policy" "this" {
   }] })
 }
 
+# Lets the production account pull the images that staging built and tested.
+resource "aws_ecr_repository_policy" "readers" {
+  for_each   = length(var.registry_reader_accounts) == 0 ? {} : aws_ecr_repository.this
+  repository = each.value.name
+  policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Principal = { AWS = [for a in var.registry_reader_accounts : "arn:aws:iam::${a}:root"] }, Action = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:DescribeImages"] }]
+  })
+}
+
 resource "aws_ecs_cluster" "this" {
   name = var.name
   setting {

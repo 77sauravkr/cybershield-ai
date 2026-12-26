@@ -13,6 +13,7 @@ from celery.signals import worker_process_init
 from app.core.config import get_settings
 from app.core.context import correlation_id, log_org_id
 from app.core.logging import setup_logging
+from app.core.redis import is_outage
 from app.workers.dispatch import QUEUES, run_handler
 
 log = logging.getLogger("cybershield.worker")
@@ -68,8 +69,10 @@ def run_job(self: Any, name: str, kwargs: dict[str, Any], correlation: str) -> N
         raise ValueError("Unknown job")
     try:
         _run(run_handler(name, kwargs))
-    except (ConnectionError, OSError, TimeoutError) as exc:  # infrastructure hiccup: try again later
-        raise self.retry(exc=exc, countdown=15 * 2**self.request.retries) from exc
+    except Exception as exc:
+        if is_outage(exc):
+            raise self.retry(exc=exc, countdown=15 * 2**self.request.retries) from exc
+        raise
     log.info("job_done", extra={"fields": {"job": name}})
 
 
