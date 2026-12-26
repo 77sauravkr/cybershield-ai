@@ -38,6 +38,29 @@ async def test_twelve_failures_one_alert(app, tenant):
     assert done["data"]["status"] == "acknowledged"
 
 
+async def test_a_failed_event_waits_and_can_be_replayed(app, tenant, monkeypatch):
+    from app.cli import dead_letters
+    from app.workers import ingest
+
+    key, real = await tenant.key("bankshield:ingest"), ingest.process_events
+
+    async def broken(org_id, bodies):
+        if any("usr_poison" in json.dumps(b) for b in bodies):
+            raise ValueError("a bug")
+        return await real(org_id, bodies)
+
+    monkeypatch.setattr(ingest, "process_events", broken)
+    await send(app, key, [login_event(actor="usr_poison"), login_event(actor="usr_healthy")])
+    await drain()
+    seen = lambda who: tenant.owner.get(f"/intelligence/events?search={who}")  # noqa: E731
+    assert len((await seen("usr_healthy"))["data"]) == 1 and not (await seen("usr_poison"))["data"]
+    assert await dead_letters() == {f"ValueError in stream:events:ingest for {tenant.id}": 1}
+    monkeypatch.setattr(ingest, "process_events", real)
+    await dead_letters("replay")
+    await drain()
+    assert len((await seen("usr_poison"))["data"]) == 1 and await dead_letters() == {}
+
+
 async def test_impossible_travel_and_explanation(app, tenant):
     key = await tenant.key("bankshield:ingest")
     await send(app, key, [login_event("login_success", "usr_travel", "198.51.100.3", ago(minutes=40), mfa_used=True), login_event("login_success", "usr_travel", "203.0.113.7", ago(minutes=5))])

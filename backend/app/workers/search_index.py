@@ -60,6 +60,9 @@ async def flush(batch: int = 1000) -> int:
                 lines += [json.dumps({"index": {"_index": index, "_id": doc["id"]}}), json.dumps(doc)]
             reply = await client.post("/_bulk", content="\n".join(lines) + "\n", headers={"Content-Type": "application/x-ndjson"})  # fmt: skip
             reply.raise_for_status()
+        refused = [e for i in reply.json().get("items", []) if (e := i["index"].get("error"))] if reply.json().get("errors") else []
+        if refused:  # OpenSearch answers 200 even then. These events are still in PostgreSQL
+            log.warning("search_documents_refused", extra={"fields": {"count": len(refused), "reason": refused[0].get("type")}})
         return len(rows)
     except httpx.HTTPError as exc:
         await get_redis().lpush(PENDING, *reversed(rows))  # type: ignore[misc]

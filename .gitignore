@@ -16,3 +16,4 @@ test-results/
 *.rdb
 !backend/certs/*.pem
 coverage/
+.coverage

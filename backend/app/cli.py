@@ -1,8 +1,9 @@
-"""Operator commands: `python -m app.cli db-roles | bootstrap | make-admin <email> | feeds | seed <org-slug> | verify-audit | verify-restore | buckets`."""
+"""Operator commands: `python -m app.cli db-roles | bootstrap | make-admin <email> | feeds | seed <org-slug> | verify-audit | verify-restore | dead-letters [replay] | buckets`."""
 
 import asyncio
+import json
 import sys
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import select, text
 
@@ -14,7 +15,6 @@ async def db_roles() -> Any:
     """First run on a new AWS database, with the master login in DB_ADMIN_JSON (the secret RDS manages). Safe to repeat.
 
     Creates the database and its two logins, and sets their passwords to the ones in the connection URLs."""
-    import json
     import os
 
     import asyncpg
@@ -109,6 +109,24 @@ async def verify_restore() -> Any:
     return await check()
 
 
+async def dead_letters(action: str = "list") -> Any:
+    """Counts the events that could not be processed. `replay` queues them again, after the cause is fixed."""
+    from collections import Counter
+
+    from app.core.event_bus import DLQ, get_bus
+    from app.core.redis import get_redis
+
+    redis, bus, seen, last = get_redis(), get_bus(), Counter[str](), "-"
+    while rows := cast("list[tuple[str, dict[str, str]]]", await redis.xrange(DLQ, min=last, count=500)):
+        for row_id, item in rows:
+            seen[f"{item['error']} in {item['stream']} for {item['org_id']}"] += 1
+            if action == "replay":  # queued first and removed after, so a crash in between repeats an event and never loses one
+                await bus.publish(item["stream"], [json.loads(item["b"])], key=item["org_id"])
+                await redis.xdel(DLQ, row_id)
+        last = f"({rows[-1][0]}"
+    return dict(seen)
+
+
 async def buckets() -> list[str]:
     """Creates missing buckets on a local MinIO. On AWS, Terraform owns the buckets."""
     from app.core.storage import create_missing_buckets
@@ -116,7 +134,7 @@ async def buckets() -> list[str]:
     return await asyncio.to_thread(create_missing_buckets)
 
 
-COMMANDS = {"db-roles": db_roles, "buckets": buckets, "bootstrap": bootstrap, "make-admin": make_admin, "feeds": feeds, "seed": seed, "verify-audit": verify_audit, "verify-restore": verify_restore}  # fmt: skip
+COMMANDS = {"db-roles": db_roles, "buckets": buckets, "bootstrap": bootstrap, "make-admin": make_admin, "feeds": feeds, "seed": seed, "verify-audit": verify_audit, "verify-restore": verify_restore, "dead-letters": dead_letters}  # fmt: skip
 
 
 async def main() -> int:

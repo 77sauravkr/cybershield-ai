@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from sqlalchemy import text, update
 
+from app.core.config import get_settings
 from app.core.redis import get_redis
 from app.db.models import User
 from app.db.session import db_session
@@ -398,7 +399,7 @@ async def test_storage_and_search_fallback(tmp_path, monkeypatch):
         await storage.put("evidence", "../../../etc/x", b"x")
     from app.workers.search_index import queue_documents, search_events
 
-    monkeypatch.setenv("OPENSEARCH_URL", "http://127.0.0.1:9")
+    monkeypatch.setattr(get_settings(), "opensearch_url", "http://127.0.0.1:9")
     item = {"id": "1", "occurred_at": "2026-12-01T00:00:00+00:00", "actor_ref": "a", "normalized_attributes": {}}
     await queue_documents(uuid.uuid4(), [item])
     assert await get_redis().llen("search:pending") >= 1

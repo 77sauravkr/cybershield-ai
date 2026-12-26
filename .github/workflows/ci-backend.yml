@@ -57,6 +57,15 @@ jobs:
         run: |
           uv run pytest -q -n 4 --dist loadfile --cov=app --cov-report=xml --cov-report=term
           uv run coverage report --include 'app/core/*,app/modules/*/service.py' --fail-under=85
+      - name: The two optional services, Kafka and OpenSearch
+        run: |
+          docker run -d --network host -e KAFKA_NODE_ID=1 -e KAFKA_PROCESS_ROLES=broker,controller -e KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER \
+            -e KAFKA_LISTENERS=PLAINTEXT://127.0.0.1:19092,CONTROLLER://127.0.0.1:19093 -e KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://127.0.0.1:19092 \
+            -e KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT -e KAFKA_CONTROLLER_QUORUM_VOTERS=1@127.0.0.1:19093 \
+            -e KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1 -e KAFKA_NUM_PARTITIONS=6 apache/kafka:4.1.0
+          docker run -d -p 127.0.0.1:19200:9200 -e discovery.type=single-node -e DISABLE_SECURITY_PLUGIN=true -e OPENSEARCH_JAVA_OPTS="-Xms512m -Xmx512m" opensearchproject/opensearch:2.19.3
+          curl -fs --retry 60 --retry-delay 2 --retry-all-errors -o /dev/null http://127.0.0.1:19200
+          KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:19092 OPENSEARCH_TEST_URL=http://127.0.0.1:19200 uv run pytest -q tests/test_services.py
       - uses: actions/upload-artifact@v6
         if: always()
         with: { name: backend-coverage, path: backend/coverage.xml }

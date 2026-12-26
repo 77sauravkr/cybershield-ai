@@ -1,0 +1,9 @@
+# Quick checks before each commit: `uvx pre-commit install` once after cloning. CI runs the full set.
+repos:
+  - repo: local
+    hooks:
+      - { id: ruff, name: Python lint, language: system, entry: sh -c 'cd backend && uv run ruff check . ../scripts' --, pass_filenames: false, files: ^(backend|scripts|ml_training)/.*\.py$ }
+      - { id: eslint, name: Web app lint, language: system, entry: sh -c 'cd frontend && npx eslint src tests' --, files: ^frontend/.*\.tsx?$, pass_filenames: false }
+      - { id: terraform, name: Terraform format, language: system, entry: sh -c 'command -v terraform >/dev/null || exit 0; terraform fmt -check -recursive infra/terraform' --, files: \.tf$, pass_filenames: false }
+      - { id: secrets, name: No private keys, language: system, entry: "sh -c '! grep -lE \"BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|AKIA[0-9A-Z]{16}\" \"$@\"' --", files: "", exclude: ^backend/tests/ }
+      - { id: env, name: No .env files, language: fail, entry: "Settings files hold secrets. Commit .env.example instead.", files: (^|/)\.env$ }
