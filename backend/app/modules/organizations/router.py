@@ -324,7 +324,11 @@ async def remove_member(org_id: uuid.UUID, user_id: uuid.UUID, p: Allow("members
     own_org(org_id, p)
     names = (await db.execute(select(Role.name).join(UserRole, UserRole.role_id == Role.id).where(UserRole.user_id == user_id, UserRole.organization_id == org_id))).scalars().all()  # fmt: skip
     if not names:
-        raise not_found("Member")
+        pending = await db.execute(update(UserToken).where((UserToken.id == user_id) | (UserToken.user_id == user_id), UserToken.organization_id == org_id, UserToken.purpose == "invite", UserToken.used_at.is_(None)).values(used_at=utcnow()).returning(UserToken.id))  # fmt: skip
+        if pending.first() is None:
+            raise not_found("Member")
+        await audit(db, "org.member.invite_cancelled", "user", user_id, **p.actor)
+        return envelope({"removed": True})
     if "org_owner" in names:
         if "org_owner" not in p.roles:
             raise forbidden("Only an owner can remove another owner.", "PRIVILEGE_ESCALATION_BLOCKED")

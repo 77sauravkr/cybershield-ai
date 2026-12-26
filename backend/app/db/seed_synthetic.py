@@ -76,9 +76,10 @@ async def _seed(org: uuid.UUID, user: uuid.UUID | None) -> dict[str, Any]:
             ends.append(row)
             db.add(row)
         jobs = {}
-        for engine, target, kind in (("api_guardian", api, "full_owasp_authorised"), ("securebank_auditor", repo, "dependency_scan")):  # fmt: skip
+        for engine, target, kind in (("api_guardian", api, "full_owasp_authorised"), ("securebank_auditor", repo, "dependencies")):  # fmt: skip
             jobs[engine] = ScanJob(id=uuid.uuid4(), organization_id=org, asset_id=target.id, engine=engine, job_type=kind, target_summary=f"{target.name} (demo)", authorized_by=user, status="completed", progress=100, started_at=now - timedelta(minutes=4), completed_at=now, findings_count=3, config_json={"synthetic": True, "base_url": base, "scan_profile": kind})  # fmt: skip
             db.add(jobs[engine])
+        jobs["securebank_auditor"].config_json = {**jobs["securebank_auditor"].config_json, "filename": "demo-requirements.txt", "report": {"format": "requirements.txt", "source": "synthetic", "total_packages": 3, "vulnerable_packages": 2, "packages": [{"ecosystem": "Maven", "name": "org.apache.logging.log4j:log4j-core", "version": "2.14.1", "advisories": ["CVE-2021-44228"], "upgrade_to": "2.17.1"}, {"ecosystem": "PyPI", "name": "pyyaml", "version": "5.3", "advisories": ["CVE-2020-14343"], "upgrade_to": "5.4"}, {"ecosystem": "PyPI", "name": "requests", "version": "2.32.4", "advisories": [], "upgrade_to": None}]}}  # fmt: skip
         await db.flush()
         await store_findings(db, jobs["api_guardian"], api, [
             Finding("api", "Another customer's account can be read: GET /v1/accounts/{accountId}", "high", 81, "Check on the server that the account belongs to the signed-in customer before returning it.", "demo-bola", "AG_BOLA", owasp=OWASP[1], cvss=8.1, endpoint_id=ends[0].id, evidence={"role_a_status": 200, "role_b_status": 200, "auth_header": "[REDACTED]"}),
@@ -86,9 +87,9 @@ async def _seed(org: uuid.UUID, user: uuid.UUID | None) -> dict[str, Any]:
             Finding("api", "Security headers are missing", "low", 31, "Send Strict-Transport-Security and X-Content-Type-Options.", "demo-headers", "AG_HEADERS", owasp=OWASP[8], cvss=3.1, evidence={"missing": ["strict-transport-security"]}),
         ], complete=False)  # fmt: skip
         await store_findings(db, jobs["securebank_auditor"], repo, [
-            Finding("dependency", "log4j-core 2.14.1: remote code execution (CVE-2021-44228)", "critical", 100, "Upgrade org.apache.logging.log4j:log4j-core to 2.17.1 or later.", "demo-log4j", "SBA_KEV_CVE", cve_id="CVE-2021-44228", package="org.apache.logging.log4j:log4j-core", installed="2.14.1", fixed="2.17.1", cvss=10.0, kev=True),
-            Finding("dependency", "PyYAML 5.3: unsafe loading (CVE-2020-14343)", "critical", 88, "Upgrade PyYAML to 5.4 or later.", "demo-pyyaml", "SBA_CVE", cve_id="CVE-2020-14343", package="pyyaml", installed="5.3", fixed="5.4", cvss=9.8),
-            Finding("iac", "Storage bucket allows public reads", "high", 72, "Block public access on the bucket and serve files through signed links.", "demo-bucket", "SBA_MISCONFIG", evidence={"resource": "aws_s3_bucket.demo", "file": "main.tf", "line": 12}),
+            Finding("cve", "log4j-core 2.14.1: remote code execution (CVE-2021-44228)", "critical", 100, "Upgrade org.apache.logging.log4j:log4j-core to 2.17.1 or later.", "demo-log4j", "SBA_KEV_CVE", cve_id="CVE-2021-44228", package="org.apache.logging.log4j:log4j-core", installed="2.14.1", fixed="2.17.1", cvss=10.0, kev=True),
+            Finding("cve", "PyYAML 5.3: unsafe loading (CVE-2020-14343)", "critical", 88, "Upgrade PyYAML to 5.4 or later.", "demo-pyyaml", "SBA_CVE", cve_id="CVE-2020-14343", package="pyyaml", installed="5.3", fixed="5.4", cvss=9.8),
+            Finding("iac_misconfig", "Storage bucket allows public reads", "high", 72, "Block public access on the bucket and serve files through signed links.", "demo-bucket", "SBA_MISCONFIG", evidence={"scanner": "builtin_config", "resource": "aws_s3_bucket.demo", "file": "main.tf", "line": 12}),
         ], complete=False)  # fmt: skip
         for days in range(30, 0, -1):  # a believable past, so the trend line is not one dot
             score = round(min(95, max(12, 34 + (30 - days) * 0.9 + rng.uniform(-5, 5))), 1)
