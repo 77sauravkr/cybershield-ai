@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import ssl
 from typing import Any
 
 from celery import Celery
@@ -22,6 +23,8 @@ celery.conf.update(
     accept_content=["json"], broker_connection_retry_on_startup=True, timezone="UTC", task_default_queue="correlator", task_time_limit=900, task_soft_time_limit=840,
     worker_max_tasks_per_child=200, broker_transport_options={"visibility_timeout": 7200},
 )  # fmt: skip
+if settings.redis_url.startswith("rediss://"):  # ElastiCache in-transit encryption; Celery asks for the check to be named
+    celery.conf.broker_use_ssl = {"ssl_cert_reqs": ssl.CERT_REQUIRED}
 SWEEPS = {
     "heartbeat": (60.0, "notifications"), "escalate": (60.0, "notifications"), "correlate": (300.0, "correlator"), "stale_jobs": (300.0, "correlator"),
     "aws": (300.0, "scans"),

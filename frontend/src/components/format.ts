@@ -46,3 +46,9 @@ export function span(seconds: number): string {
   if (s < 86_400) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
   return `${Math.floor(s / 86_400)}d`;
 }
+
+const OLD_ZONES: Record<string, string> = { "Asia/Calcutta": "Asia/Kolkata", "Asia/Katmandu": "Asia/Kathmandu", "Asia/Rangoon": "Asia/Yangon", "Asia/Saigon": "Asia/Ho_Chi_Minh" };
+const current = (z: string) => OLD_ZONES[z] ?? z;
+/** Chrome still reports some zones by a name that was replaced long ago. */
+export const localZone = () => current(Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata");
+export const zones = () => [...new Set(Intl.supportedValuesOf("timeZone").map(current))].sort();

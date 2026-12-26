@@ -5,6 +5,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import { FormError } from "@/features/auth/AuthCard";
 import { DomainProof } from "@/features/leakwatch/DomainProof";
 import { ROLE_OPTIONS } from "@/features/users/roles";
+import { localZone, zones } from "@/components/format";
 import { Logo } from "@/components/layout/AppShell";
 import { Button, Checkbox, CopyField, Input, Select } from "@/components/ui/controls";
 import { useAct, useApi } from "@/hooks/useApi";
@@ -39,7 +40,7 @@ export default function OnboardingPage() {
 
 function OrgStep({ next }: { next: () => void }) {
   const switchOrg = useSession((s) => s.switchOrg);
-  const [form, setForm] = useState({ name: "", slug: "", industry_type: "bank", default_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata" });
+  const [form, setForm] = useState({ name: "", slug: "", industry_type: "bank", default_timezone: localZone() });
   const [own, setOwn] = useState(false);
   const act = useAct(async () => {
     const made = await post<{ organization_id?: string; id: string }>("/organizations", { ...form, seed_sandbox: false });
@@ -52,7 +53,7 @@ function OrgStep({ next }: { next: () => void }) {
       <Input label="Short name for links" value={form.slug} onChange={(e) => { setOwn(true); setForm({ ...form, slug: e.target.value }); }} required pattern="[a-z0-9]([a-z0-9\-]{1,46})[a-z0-9]" hint="3 to 48 lowercase letters, numbers and hyphens." error={taken ? `${act.error?.message} Try ${act.error?.details[0]?.suggestions?.join(" or ")}.` : act.error?.field("slug")} />
       <div className="grid gap-4 sm:grid-cols-2">
         <Select label="Industry" value={form.industry_type} onChange={(e) => setForm({ ...form, industry_type: e.target.value })} options={INDUSTRIES} />
-        <Select label="Time zone" value={form.default_timezone} onChange={(e) => setForm({ ...form, default_timezone: e.target.value })} options={[...new Set([form.default_timezone, "Asia/Kolkata", ...Intl.supportedValuesOf("timeZone")])].map((z) => ({ value: z, label: z.replace(/_/g, " ") }))} />
+        <Select label="Time zone" value={form.default_timezone} onChange={(e) => setForm({ ...form, default_timezone: e.target.value })} options={zones().map((z) => ({ value: z, label: z.replace(/_/g, " ") }))} />
       </div>
       <FormError error={taken ? null : act.error} />
       <Button type="submit" tone="primary" busy={act.isPending}>Create and continue</Button>

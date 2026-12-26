@@ -1,0 +1,10 @@
+# syntax=docker/dockerfile:1.7
+# The scan worker: the backend image plus Trivy. Bandit is already a Python dependency of the backend.
+# Build the backend image first: docker build -t cybershield-backend backend/
+ARG BACKEND_IMAGE=cybershield-backend
+ARG TRIVY_IMAGE=aquasec/trivy:0.77.0
+FROM ${TRIVY_IMAGE} AS trivy
+FROM ${BACKEND_IMAGE}
+COPY --from=trivy /usr/local/bin/trivy /usr/local/bin/trivy
+ENV TRIVY_PATH=/usr/local/bin/trivy TRIVY_CACHE_DIR=/srv/var/trivy
+CMD ["celery", "-A", "app.workers.celery_app", "worker", "-Q", "scans", "-c", "2", "-l", "warning"]

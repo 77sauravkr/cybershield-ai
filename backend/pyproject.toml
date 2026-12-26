@@ -40,6 +40,7 @@ dependencies = [
   "defusedxml>=0.7",
   "aiokafka>=0.12",
   "bandit>=1.8",
+  "tzdata>=2026.6",
 ]
 
 [dependency-groups]

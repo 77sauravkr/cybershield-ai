@@ -30,6 +30,19 @@ def _client(public: bool = False) -> Any:
     )  # fmt: skip
 
 
+def create_missing_buckets() -> list[str]:
+    s = get_settings()
+    if s.is_prod or not s.s3_endpoint_url:
+        raise RuntimeError("Only for local S3-compatible storage")
+    client, made = _client(), []
+    have = {b["Name"] for b in client.list_buckets()["Buckets"]}
+    for kind in ("evidence", "reports", "models"):
+        if (name := _bucket(kind)) not in have:
+            client.create_bucket(Bucket=name, ObjectLockEnabledForBucket=kind == "evidence", CreateBucketConfiguration={"LocationConstraint": s.s3_region})
+            made.append(name)
+    return made
+
+
 def _local(kind: str, key: str) -> Path:
     root = (Path(get_settings().storage_local_path) / _bucket(kind)).resolve()
     path = (root / key).resolve()

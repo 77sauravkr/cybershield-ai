@@ -62,7 +62,14 @@ async def verify_audit() -> Any:
     return out
 
 
-COMMANDS = {"bootstrap": bootstrap, "make-admin": make_admin, "feeds": feeds, "seed": seed, "verify-audit": verify_audit}  # fmt: skip
+async def buckets() -> list[str]:
+    """Creates missing buckets on a local MinIO. On AWS, Terraform owns the buckets."""
+    from app.core.storage import create_missing_buckets
+
+    return await asyncio.to_thread(create_missing_buckets)
+
+
+COMMANDS = {"buckets": buckets, "bootstrap": bootstrap, "make-admin": make_admin, "feeds": feeds, "seed": seed, "verify-audit": verify_audit}  # fmt: skip
 
 
 async def main() -> int:
