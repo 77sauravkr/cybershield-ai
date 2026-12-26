@@ -4,6 +4,7 @@ import json
 import logging
 import string
 
+import httpx
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -150,3 +151,26 @@ def test_kms_envelope_and_locked_evidence(cloud):
     assert storage._get("reports", "org/r.pdf") is None
 
 
+
+
+async def test_an_outage_answers_503_and_asks_to_retry():
+    from fastapi import FastAPI
+    from redis.exceptions import OutOfMemoryError
+
+    from app.core.exceptions import install_handlers
+
+    app = FastAPI()
+    install_handlers(app)
+
+    @app.get("/full")
+    async def full():
+        raise OutOfMemoryError("OOM command not allowed")
+
+    @app.get("/bug")
+    async def bug():
+        raise KeyError("x")
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app, raise_app_exceptions=False), base_url="http://t") as c:
+        full_reply, bug_reply = await c.get("/full"), await c.get("/bug")
+    assert (full_reply.status_code, full_reply.headers["Retry-After"]) == (503, "5") and "OOM" not in full_reply.text
+    assert bug_reply.status_code == 500 and bug_reply.json()["meta"]["request_id"] is not None

@@ -47,3 +47,8 @@ variable "source_registry_account" {
   description = "AWS account id whose images this environment copies (production names staging). Empty means none."
   type        = string
 }
+variable "agent_mtls_enabled" {
+  description = "Opens port 8443, where private-network scanner agents connect with a client certificate."
+  type        = bool
+  default     = false
+}

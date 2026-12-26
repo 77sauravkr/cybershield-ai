@@ -132,6 +132,65 @@ async def test_soar_needs_two_people(tenant, sink):
     assert len(got) == 1
 
 
+async def test_an_agent_pinned_to_its_certificate(app, tenant, monkeypatch, tmp_path):
+    """The agent makes a real mutual TLS connection. What the load balancer would pass on is then given to the API."""
+    import hashlib
+    import ssl
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from ipaddress import ip_address
+    from urllib.parse import quote
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    from app.agent.__main__ import main
+
+    def certificate(name: str) -> bytes:
+        key, subject = ec.generate_private_key(ec.SECP256R1()), x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, name)])
+        now = datetime.now(UTC)
+        cert = (
+            x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(days=1)).not_valid_after(now + timedelta(days=1))
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ip_address("127.0.0.1"))]), False).sign(key, hashes.SHA256())
+        )  # fmt: skip
+        (tmp_path / f"{name}.key").write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+        (tmp_path / f"{name}.crt").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+        return cert.public_bytes(serialization.Encoding.DER)
+
+    der = certificate("agent")
+    certificate("server"), certificate("stranger")
+    seen = []
+
+    class Front(BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append(ssl.DER_cert_to_PEM_cert(self.connection.getpeercert(binary_form=True)))
+            self.send_response(200), self.end_headers(), self.wfile.write(b'{"data": null}')
+
+    front = HTTPServer(("127.0.0.1", 0), Front)
+    context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH, cafile=str(tmp_path / "agent.crt"))
+    context.load_cert_chain(tmp_path / "server.crt", tmp_path / "server.key")
+    context.verify_mode = ssl.CERT_REQUIRED
+    front.socket = context.wrap_socket(front.socket, server_side=True)
+    threading.Thread(target=front.serve_forever, daemon=True).start()
+    for name in ("agent", "stranger"):
+        for k, v in {"CYBERSHIELD_URL": f"https://127.0.0.1:{front.server_port}", "AGENT_KEY": "csa_x", "AGENT_ALLOWED_NETWORKS": "10.1.0.0/16", "AGENT_CA_FILE": str(tmp_path / "server.crt"), "AGENT_CLIENT_CERT": str(tmp_path / f"{name}.crt"), "AGENT_CLIENT_KEY": str(tmp_path / f"{name}.key")}.items():
+            monkeypatch.setenv(k, v)
+        await main(once=True)
+    front.shutdown(), front.server_close()
+    assert len(seen) == 1  # the stranger did not get through
+
+    body = {"name": "Pinned agent", "allowed_networks": ["10.1.0.0/16"], "allowed_hosts": ["127.0.0.1"], "cert_fingerprint_sha256": hashlib.sha256(der).hexdigest()}
+    agent = (await tenant.owner.post("/agents", body, 201))["data"]
+    monkeypatch.setattr(get_settings(), "trusted_proxy_count", 1)
+    passed_on, other = quote(seen[0], safe="+=/"), quote((tmp_path / "stranger.crt").read_text(), safe="+=/")
+    async with make_client(app) as c:
+        c.headers["X-Agent-Key"] = agent["agent_key"]
+        got = [(await c.post("/api/v1/agents/pull", headers=h)).status_code for h in ({}, {"X-Amzn-Mtls-Clientcert": other}, {"X-Amzn-Mtls-Clientcert": passed_on})]
+    assert got == [401, 401, 200]
+
+
 async def test_private_network_agent(app, tenant, monkeypatch):
     from app.agent.__main__ import narrow, step
     from tests.vulnerable_api import serve

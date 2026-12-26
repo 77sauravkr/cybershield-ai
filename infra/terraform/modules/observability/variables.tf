@@ -12,3 +12,9 @@ variable "pager_url" {
   type      = string
   sensitive = true
 }
+
+variable "monthly_budget_usd" {
+  type        = number
+  default     = 0
+  description = "Email a warning when the AWS account nears this monthly cost. 0 turns it off."
+}

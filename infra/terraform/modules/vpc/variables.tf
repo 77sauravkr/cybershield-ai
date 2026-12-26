@@ -14,3 +14,8 @@ variable "single_nat" {
 variable "interface_endpoints" { type = list(string) }
 variable "log_retention_days" { type = number }
 variable "kms_key_arn" { type = string }
+variable "agent_mtls_enabled" {
+  description = "Opens port 8443, where private-network scanner agents connect with a client certificate."
+  type        = bool
+  default     = false
+}

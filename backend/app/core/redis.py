@@ -4,6 +4,7 @@ from weakref import WeakKeyDictionary
 
 import redis.asyncio as aioredis
 from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import OutOfMemoryError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 
@@ -32,6 +33,6 @@ async def close_redis() -> None:
 
 def is_outage(exc: BaseException) -> bool:
     """True when Redis, PostgreSQL or the network is the problem rather than the data, so the same work should be tried again."""
-    if isinstance(exc, (OSError, RedisConnectionError, RedisTimeoutError, OperationalError, InterfaceError)):
+    if isinstance(exc, (OSError, RedisConnectionError, RedisTimeoutError, OutOfMemoryError, OperationalError, InterfaceError)):
         return True
     return isinstance(exc, DBAPIError) and exc.connection_invalidated

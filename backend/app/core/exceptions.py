@@ -10,6 +10,7 @@ from sqlalchemy.exc import DataError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.context import meta
+from app.core.redis import is_outage
 
 log = logging.getLogger("cybershield.api")
 
@@ -79,4 +80,6 @@ def install_handlers(app: FastAPI) -> None:
     @app.exception_handler(Exception)
     async def _unhandled(_: Request, exc: Exception) -> JSONResponse:
         log.exception("unhandled_error", exc_info=exc)
+        if is_outage(exc):
+            return JSONResponse(_body("SERVICE_UNAVAILABLE", "The service is briefly unavailable. Try again in a few seconds.", []), 503, {"Retry-After": "5"})
         return JSONResponse(_body("INTERNAL_ERROR", "Something went wrong on our side.", []), 500)

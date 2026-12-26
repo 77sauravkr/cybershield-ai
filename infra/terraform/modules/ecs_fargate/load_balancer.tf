@@ -15,7 +15,7 @@ resource "aws_lb" "this" {
 }
 
 resource "aws_lb_target_group" "this" {
-  for_each             = merge([for k, s in local.web : { "${k}-blue" = merge(s, { service = k }), "${k}-green" = merge(s, { service = k }) }]...)
+  for_each             = merge([for k, s in local.targets : { "${k}-blue" = s, "${k}-green" = s }]...)
   name                 = substr("${var.environment}-${each.key}", 0, 32)
   vpc_id               = var.vpc_id
   target_type          = "ip"
@@ -23,7 +23,7 @@ resource "aws_lb_target_group" "this" {
   port                 = each.value.port
   deregistration_delay = 30
   health_check {
-    path                = each.value.service == "api" ? "/api/v1/health" : "/healthz"
+    path                = each.value.port == 8000 ? "/api/v1/health" : "/healthz"
     interval            = 10
     timeout             = 5
     healthy_threshold   = 2
@@ -89,6 +89,72 @@ resource "aws_lb_listener_rule" "this" {
     }
   }
   # ECS moves the weights during a deploy.
+  lifecycle { ignore_changes = [action] }
+}
+
+# The API reads a scanner agent's certificate from this header. Only the listener below may set it, so a visitor who sends it is refused.
+resource "aws_lb_listener_rule" "forged_certificate" {
+  listener_arn = aws_lb_listener.https.arn
+  priority     = 1
+  condition {
+    http_header {
+      http_header_name = "X-Amzn-Mtls-Clientcert"
+      values           = ["*"]
+    }
+  }
+  action {
+    type = "fixed-response"
+    fixed_response {
+      content_type = "text/plain"
+      message_body = "Forbidden"
+      status_code  = "403"
+    }
+  }
+}
+
+# Mutual TLS for scanner agents, on its own port so that browsers are never asked for a certificate. The load balancer checks
+# that the agent holds the private key; the API compares the certificate with the fingerprint registered for that agent.
+resource "aws_lb_listener" "agents" {
+  count             = var.agent_mtls_enabled ? 1 : 0
+  load_balancer_arn = aws_lb.this.arn
+  port              = 8443
+  protocol          = "HTTPS"
+  certificate_arn   = var.certificate_arn
+  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
+  mutual_authentication { mode = "passthrough" }
+  default_action {
+    type = "fixed-response"
+    fixed_response {
+      content_type = "text/plain"
+      message_body = "Not found"
+      status_code  = "404"
+    }
+  }
+}
+
+resource "aws_lb_listener_rule" "agents" {
+  count        = var.agent_mtls_enabled ? 1 : 0
+  listener_arn = aws_lb_listener.agents[0].arn
+  priority     = 10
+  condition {
+    host_header { values = [var.domain_name] }
+  }
+  condition {
+    path_pattern { values = ["/api/v1/agents/pull", "/api/v1/agents/jobs/*"] }
+  }
+  action {
+    type = "forward"
+    forward {
+      target_group {
+        arn    = aws_lb_target_group.this["agents-blue"].arn
+        weight = 100
+      }
+      target_group {
+        arn    = aws_lb_target_group.this["agents-green"].arn
+        weight = 0
+      }
+    }
+  }
   lifecycle { ignore_changes = [action] }
 }
 

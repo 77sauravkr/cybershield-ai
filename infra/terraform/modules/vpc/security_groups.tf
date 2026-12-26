@@ -31,7 +31,7 @@ resource "aws_security_group" "this" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "public" {
-  for_each          = toset(["80", "443"])
+  for_each          = toset(var.agent_mtls_enabled ? ["80", "443", "8443"] : ["80", "443"])
   security_group_id = aws_security_group.this["alb"].id
   cidr_ipv4         = "0.0.0.0/0"
   ip_protocol       = "tcp"

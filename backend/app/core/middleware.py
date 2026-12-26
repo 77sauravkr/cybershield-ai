@@ -5,6 +5,7 @@ import time
 import uuid
 from typing import Any
 
+from opentelemetry import trace
 from starlette.datastructures import MutableHeaders
 from starlette.responses import JSONResponse
 
@@ -58,6 +59,7 @@ class PlatformMiddleware:
         given = headers.get(b"x-correlation-id", b"").decode("latin-1")
         request_id = given if SAFE_ID.fullmatch(given) else str(uuid.uuid4())
         correlation_id.set(request_id)
+        trace.get_current_span().set_attribute("correlation_id", request_id)  # does nothing unless tracing is on
         log_org_id.set("")
         client_ip.set(caller_ip(scope, headers))
         if scope["type"] == "websocket":

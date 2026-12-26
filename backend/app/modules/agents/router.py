@@ -113,7 +113,7 @@ def client_fingerprint(request: Request) -> str | None:
     """The load balancer proves the agent holds its private key and passes the certificate on."""
     if not get_settings().trusted_proxy_count:
         return None
-    pem = request.headers.get("x-amzn-mtls-clientcert") or request.headers.get("x-amzn-mtls-clientcert-leaf")
+    pem = request.headers.get("x-amzn-mtls-clientcert")
     if not pem:
         return None
     from cryptography import x509

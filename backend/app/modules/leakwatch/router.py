@@ -158,6 +158,12 @@ async def patch_exposure(exposure_id: uuid.UUID, body: ExposurePatch, p: Allow("
     return envelope(exposure_view(row, domain.domain_name, False))
 
 
+@router.get("/config")
+async def read_config(p: Allow("leakwatch:read"), db: TenantDb):
+    rows = (await db.execute(select(Domain).order_by(Domain.domain_name))).scalars()
+    return envelope([{"domain_id": str(d.id), "domain_name": d.domain_name, "verification_status": d.verification_status, "monitoring_enabled": d.monitoring_enabled, "scan_frequency_hours": d.scan_frequency_hours} for d in rows])  # fmt: skip
+
+
 @router.patch("/config")
 async def config(body: ConfigIn, p: Allow("leakwatch:manage"), db: TenantDb):
     domain = await db.get(Domain, body.domain_id)

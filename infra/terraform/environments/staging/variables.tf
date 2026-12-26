@@ -37,3 +37,14 @@ variable "source_registry_account" {
   type        = string
   default     = ""
 }
+variable "agent_mtls_enabled" {
+  description = "Opens port 8443, where private-network scanner agents connect with a client certificate."
+  type        = bool
+  default     = false
+}
+
+variable "monthly_budget_usd" {
+  type        = number
+  default     = 0
+  description = "Email a warning when the AWS account nears this monthly cost. 0 turns it off."
+}

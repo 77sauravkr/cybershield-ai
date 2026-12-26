@@ -32,10 +32,12 @@ module "platform" {
   route53_zone_id             = var.route53_zone_id
   email_from                  = var.email_from
   alarm_emails                = var.alarm_emails
+  monthly_budget_usd          = var.monthly_budget_usd
   pager_enabled               = var.pager_enabled
   pager_url                   = var.pager_url
   github_repository           = var.github_repository
   create_github_oidc_provider = var.create_github_oidc_provider
+  agent_mtls_enabled          = var.agent_mtls_enabled
   secret_version              = var.secret_version
   registry_reader_accounts    = var.registry_reader_accounts
   source_registry_account     = var.source_registry_account

@@ -37,6 +37,14 @@ describe("requests", () => {
     expect(error.field("mail")).toBeUndefined();
   });
 
+  it("gives a reference for faults on the server's side only", async () => {
+    const reply = (status: number) => () => Promise.resolve(new Response(JSON.stringify({ meta: { request_id: "req-7" }, error: { code: "X", message: "Oops." } }), { status }));
+    vi.stubGlobal("fetch", reply(500));
+    await expect(get("/x")).rejects.toThrow("Oops. Reference: req-7");
+    vi.stubGlobal("fetch", reply(422));
+    await expect(get("/x")).rejects.toThrow(/^Oops\.$/);
+  });
+
   it("copes with an error that is not JSON, and with no network", async () => {
     server({ "GET /x": { status: 502, blob: "<html>" } });
     await expect(get("/x")).rejects.toMatchObject({ code: "UNKNOWN", status: 502 });

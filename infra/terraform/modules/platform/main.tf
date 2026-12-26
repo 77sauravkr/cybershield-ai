@@ -17,6 +17,7 @@ module "network" {
   az_count            = var.az_count
   single_nat          = var.single_nat
   interface_endpoints = var.interface_endpoints
+  agent_mtls_enabled  = var.agent_mtls_enabled
   log_retention_days  = var.log_retention_days
   kms_key_arn         = module.storage.kms_arns["data"]
 }
@@ -73,6 +74,7 @@ module "services" {
   kms_arns                    = module.storage.kms_arns
   buckets                     = module.storage.buckets
   image_tag                   = var.image_tag
+  agent_mtls_enabled          = var.agent_mtls_enabled
   sizes                       = var.sizes
   log_retention_days          = var.log_retention_days
   log_router_image            = var.log_router_image
@@ -141,6 +143,7 @@ module "observability" {
   api_error_alarm      = module.services.api_error_alarm
   max_db_connections   = var.max_db_connections
   alarm_emails         = var.alarm_emails
+  monthly_budget_usd   = var.monthly_budget_usd
   pager_enabled        = var.pager_enabled
   pager_url            = var.pager_url
 }

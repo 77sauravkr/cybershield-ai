@@ -23,8 +23,10 @@ variables {
   registry_reader_accounts = ["222222222222"]
   source_registry_account  = "333333333333"
   opensearch_enabled       = true
+  agent_mtls_enabled       = true
   opensearch_password      = "Not-A-Real-One-1"
   alarm_emails             = ["a@example.com"]
+  monthly_budget_usd       = 100
   pager_enabled            = true
   pager_url                = "https://events.example.com/x"
   sizes = {

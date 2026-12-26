@@ -80,7 +80,7 @@ export function EntityGraph({ graph }: { graph: Graph }) {
       {list ? (
         <ul className="max-h-[520px] overflow-auto">{graph.nodes.map((n) => { const linked = graph.edges.filter((e) => e.source === n.id || e.target === n.id); return <li key={n.id} className="border-b border-line px-4 py-2.5"><button type="button" onClick={() => setPicked(n.id)} className="text-left hover:text-accent"><span className="text-muted">{words(n.kind)}: </span>{n.label}</button><span className="ml-2 text-xs text-muted">{linked.length} links</span></li>; })}</ul>
       ) : (
-        <div style={{ height: 520 }}><ReactFlow nodes={nodes} edges={edges} nodeTypes={TYPES} fitView minZoom={0.15} colorMode="dark" nodesConnectable={false} nodesDraggable={false} edgesFocusable={false} onNodeClick={(_, n) => setPicked(n.id)} onPaneClick={() => setPicked(null)} onSelectionChange={({ nodes: s }) => { if (s.length === 1 && s[0].id !== picked) setPicked(s[0].id); }}><Background color="#1e293b" gap={24} /><Controls showInteractive={false} /></ReactFlow></div>
+        <div style={{ height: 520 }}><ReactFlow nodes={nodes} edges={edges} nodeTypes={TYPES} fitView minZoom={0.15} colorMode="dark" nodesConnectable={false} nodesDraggable={false} edgesFocusable={false} onNodeClick={(_, n) => setPicked(n.id)} onPaneClick={() => setPicked(null)} onNodesChange={(changes) => { const chosen = changes.find((c) => c.type === "select" && c.selected); if (chosen?.type === "select") setPicked(chosen.id); }}><Background color="#1e293b" gap={24} /><Controls showInteractive={false} /></ReactFlow></div>
       )}
     </div>
   );

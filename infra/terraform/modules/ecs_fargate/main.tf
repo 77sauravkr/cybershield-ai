@@ -19,6 +19,7 @@ locals {
     migrate  = ["sh", "-c", "alembic upgrade head && python -m app.cli bootstrap"]
   }
   web         = { for k, s in local.services : k => s if s.port != null }
+  targets     = { for k, port in merge({ for k, s in local.web : k => s.port }, var.agent_mtls_enabled ? { agents = 8000 } : {}) : k => { port = port } }
   tasks       = merge(local.services, { for k, c in local.jobs : k => { image = "backend", group = "worker", tier = "app", port = null, command = c, health = null } })
   backend_env = [for k, v in var.env : { name = k, value = v }]
 }
@@ -195,6 +196,20 @@ resource "aws_ecs_service" "this" {
       advanced_configuration {
         alternate_target_group_arn = aws_lb_target_group.this["${each.key}-green"].arn
         production_listener_rule   = aws_lb_listener_rule.this[each.key].arn
+        role_arn                   = aws_iam_role.traffic.arn
+      }
+    }
+  }
+
+  dynamic "load_balancer" {
+    for_each = each.key == "api" && var.agent_mtls_enabled ? [1] : []
+    content {
+      container_name   = "app"
+      container_port   = each.value.port
+      target_group_arn = aws_lb_target_group.this["agents-blue"].arn
+      advanced_configuration {
+        alternate_target_group_arn = aws_lb_target_group.this["agents-green"].arn
+        production_listener_rule   = aws_lb_listener_rule.agents[0].arn
         role_arn                   = aws_iam_role.traffic.arn
       }
     }

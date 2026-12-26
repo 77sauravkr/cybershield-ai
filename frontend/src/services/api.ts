@@ -48,7 +48,9 @@ async function read<T>(reply: Response): Promise<Reply<T>> {
   if (reply.ok) return { data: body?.data as T, page: body?.meta?.pagination };
   const e = body?.error;
   const retry = Number(reply.headers.get("Retry-After")) || undefined;
-  throw new ApiError(reply.status, e?.code ?? "UNKNOWN", e?.message ?? "Something went wrong. Try again.", e?.details ?? [], retry);
+  // For a fault on our side, the reference lets support find the exact log line.
+  const reference = reply.status >= 500 && body?.meta?.request_id ? ` Reference: ${body.meta.request_id}` : "";
+  throw new ApiError(reply.status, e?.code ?? "UNKNOWN", (e?.message ?? "Something went wrong. Try again.") + reference, e?.details ?? [], retry);
 }
 
 /** One refresh at a time, also across browser tabs: a refresh token works only once. */
