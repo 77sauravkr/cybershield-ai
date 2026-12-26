@@ -1,0 +1,32 @@
+groups:
+  - name: cybershield
+    rules:
+      - alert: ApiErrors
+        expr: 100 * sum(rate(http_request_duration_seconds_count{status=~"5.."}[5m])) / sum(rate(http_request_duration_seconds_count[5m])) > 1
+        for: 5m
+        labels: { severity: page }
+        annotations: { summary: "More than 1% of API requests fail", runbook: docs/runbooks/api-errors.md }
+      - alert: ApiSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{method="GET"}[5m]))) > 0.3
+        for: 10m
+        labels: { severity: ticket }
+        annotations: { summary: "Dashboards answer slower than 300 ms at the 95th percentile" }
+      - alert: IngestLag
+        expr: max(stream_consumer_lag) > 10000
+        for: 5m
+        labels: { severity: page }
+        annotations: { summary: "More than 10,000 events are waiting", runbook: docs/runbooks/ingest-lag.md }
+      - alert: DetectionSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(pipeline_latency_seconds_bucket[5m]))) > 5
+        for: 10m
+        labels: { severity: ticket }
+        annotations: { summary: "Events take longer than 5 seconds to be scored", runbook: docs/runbooks/ingest-lag.md }
+      - alert: DeadLetters
+        expr: increase(events_dead_lettered_total[15m]) > 100
+        labels: { severity: ticket }
+        annotations: { summary: "Many events could not be processed", runbook: docs/runbooks/ingest-lag.md }
+      - alert: TargetDown
+        expr: up == 0
+        for: 2m
+        labels: { severity: page }
+        annotations: { summary: "{{ $labels.job }} does not answer" }

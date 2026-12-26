@@ -1,4 +1,4 @@
-import { flexRender, getCoreRowModel, getSortedRowModel, useReactTable, type ColumnDef, type RowSelectionState, type SortingState } from "@tanstack/react-table";
+import { flexRender, getCoreRowModel, getSortedRowModel, useReactTable, type ColumnDef, type RowSelectionState, type SortingState, type Updater } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import clsx from "clsx";
 import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
@@ -37,8 +37,9 @@ export function TelemetryTable<T>({ label, columns, rows, rowId, onRow, rowLabel
   const table = useReactTable({
     data: rows, columns: all, getRowId: rowId, getCoreRowModel: getCoreRowModel(), getSortedRowModel: getSortedRowModel(),
     state: { ...(sorting ? { sorting } : {}), ...(selection ? { rowSelection: selection } : {}) }, enableRowSelection: !!onSelection,
-    onSortingChange: onSorting && sorting ? (u) => onSorting(typeof u === "function" ? u(sorting) : u) : undefined,
-    onRowSelectionChange: onSelection && selection ? (u) => onSelection(typeof u === "function" ? u(selection) : u) : undefined,
+    // Left out, not set to undefined: undefined would switch off the table's own sorting.
+    ...(onSorting && sorting ? { onSortingChange: (u: Updater<SortingState>) => onSorting(typeof u === "function" ? u(sorting) : u) } : {}),
+    ...(onSelection && selection ? { onRowSelectionChange: (u: Updater<RowSelectionState>) => onSelection(typeof u === "function" ? u(selection) : u) } : {}),
   });
   const model = table.getRowModel().rows;
   const virtual = model.length > VIRTUAL_FROM;
@@ -65,7 +66,7 @@ export function TelemetryTable<T>({ label, columns, rows, rowId, onRow, rowLabel
                     <th key={h.id} scope="col" aria-sort={dir ? (dir === "asc" ? "ascending" : "descending") : undefined} className="px-3 py-2 font-medium whitespace-nowrap">
                       {h.column.getCanSort() && h.column.columnDef.header
                         ? <button type="button" onClick={h.column.getToggleSortingHandler()} className="inline-flex items-center gap-1 hover:text-ink">{text}{dir === "asc" ? <ArrowUp aria-hidden className="size-3" /> : dir === "desc" ? <ArrowDown aria-hidden className="size-3" /> : <ChevronsUpDown aria-hidden className="size-3 opacity-50" />}</button>
-                        : text}
+                        : text || <span className="sr-only">Actions</span>}
                     </th>
                   );
                 })}

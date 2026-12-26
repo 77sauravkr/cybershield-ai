@@ -17,6 +17,6 @@ export default defineConfig({
     globals: true,
     setupFiles: ["tests/unit/setup.ts"],
     include: ["tests/unit/**/*.test.{ts,tsx}"],
-    coverage: { provider: "v8", include: ["src/components/**", "src/hooks/**", "src/services/**", "src/stores/**"], reporter: ["text-summary", "lcov"] },
+    coverage: { provider: "v8", include: ["src/components/**", "src/hooks/**", "src/services/**", "src/stores/**"], reporter: ["text", "lcov"], thresholds: { lines: 80, statements: 80, functions: 80, branches: 80 } },
   },
 });
