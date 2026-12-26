@@ -24,4 +24,4 @@ Evidence files are in S3 with versions and a lock, and are not affected by a dat
 
 | Date | Where | Data lost | Time to restore | By |
 |---|---|---|---|---|
-| 2026-12-26 | Local containers, small synthetic data | None | 1.6 s | Claude |
+| 2026-12-26 | Local containers, small synthetic data | None | 1.6 s | Build machine |
