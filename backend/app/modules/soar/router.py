@@ -23,6 +23,7 @@ from app.db.session import db_session
 from app.modules.auth.schemas import Strict
 from app.modules.notifications.delivery import post_webhook
 from app.modules.notifications.service import notify_roles
+from app.modules.soar.adapters import ADAPTERS, SUPPORTS, Refused, public_address, supported
 
 router = APIRouter(prefix="/api/v1/soar", tags=["soar"])
 PLAYBOOKS = {
@@ -54,7 +55,7 @@ def view(a: SoarAction) -> dict[str, Any]:
 
 @router.get("/playbooks")
 async def playbooks(_: Allow("incidents:read")):
-    return envelope([{"code": k, "label": v[0], "target": v[1]} for k, v in PLAYBOOKS.items() if k != VENDOR])
+    return envelope([{"code": k, "label": v[0], "target": v[1], "providers": [n for n in ("soar_webhook", *SUPPORTS) if supported(n, k)]} for k, v in PLAYBOOKS.items() if k != VENDOR])
 
 
 @router.get("/actions")
@@ -89,7 +90,14 @@ async def request(body: ActionIn, p: Allow("soar:request"), db: TenantDb):
     if incident.status == "closed":
         raise ApiError(400, "INVALID_STATE_TRANSITION", "Reopen the case before asking for containment.")
     if sink is None or sink.kind != "soar" or sink.status in ("deleted", "disabled"):
-        raise invalid("Choose a connected containment webhook.", field="integration_id")
+        raise invalid("Choose a connected containment tool.", field="integration_id")
+    if not supported(sink.provider_name, body.playbook):
+        raise invalid("This tool cannot do that. Choose another one.", field="integration_id")
+    if body.playbook == "block_ip" and sink.provider_name in ADAPTERS:
+        try:
+            public_address(body.target_ref)
+        except Refused as exc:
+            raise invalid(f"{str(exc).capitalize()}.", field="target_ref") from exc
     row = SoarAction(id=uuid.uuid4(), organization_id=p.org_id, requested_by=p.user_id, status="pending_approval", expires_at=utcnow() + timedelta(hours=TTL_HOURS), **body.model_dump())  # fmt: skip
     db.add(row)
     db.add(IncidentEvidence(organization_id=p.org_id, incident_id=incident.id, evidence_type="containment", title=f"Requested: {PLAYBOOKS[body.playbook][0]} ({body.target_ref})"[:200], description=body.justification, added_by=p.user_id, metadata_json={"action_id": str(row.id)}))  # fmt: skip
@@ -150,9 +158,17 @@ async def execute(org_id: uuid.UUID, action_id: uuid.UUID) -> None:
                 raise SsrfBlocked("no containment webhook is connected, so the bank's gateway was not told")
             if sink.status in ("deleted", "disabled"):
                 raise SsrfBlocked("the integration is switched off")
+            if sink.provider_name in ADAPTERS:
+                await ADAPTERS[sink.provider_name](sink, row.playbook, row.target_ref)
+                code = 200
             # `idempotency_key` lets the receiver ignore a repeat; we never retry an action by ourselves.
-            code = await post_webhook(sink, {"type": "containment_action", "idempotency_key": str(row.id), "action": row.playbook, "target_ref": row.target_ref, "incident_id": str(row.incident_id), "approved_at": row.decided_at.isoformat(), **({"vendor": extra["vendor"]} if extra else {})})  # fmt: skip
+            else:
+                code = await post_webhook(sink, {"type": "containment_action", "idempotency_key": str(row.id), "action": row.playbook, "target_ref": row.target_ref, "incident_id": str(row.incident_id), "approved_at": row.decided_at.isoformat(), **({"vendor": extra["vendor"]} if extra else {})})  # fmt: skip
             error = f"HTTP {code}" if code >= 300 else None
+        except Refused as exc:
+            error = str(exc)[:200]
+        except (KeyError, ValueError, TypeError):  # an answer we do not understand must not leave the action half done
+            error = "the other system gave an answer we could not read"
         except (SsrfBlocked, httpx.HTTPError, httpcore.NetworkError, httpcore.TimeoutException, OSError) as exc:
             error = f"{type(exc).__name__}: {exc}"[:200]
         done = error is None or bool(extra)  # a vendor is cut off on our side even if the gateway did not hear of it

@@ -15,7 +15,7 @@ from app.core.context import client_ip, correlation_id, log_org_id, meta
 from app.core.metrics import HTTP_LATENCY
 from app.core.request_signing import BODY_DIGEST, HEADER
 
-UPLOADS = re.compile(r"^/api/v1/(incidents/[^/]+/evidence|auditor/jobs|api-guardian/endpoints|agents/)")  # fmt: skip
+UPLOADS = re.compile(r"^/api/v1/(incidents/[^/]+/evidence|auditor/jobs|api-guardian/endpoints|agents/|intelligence/feeds/stix-import)")  # fmt: skip
 JSON_LIMIT, UPLOAD_LIMIT = 2 * 1024 * 1024, 20 * 1024 * 1024
 HEADERS = {
     "X-Content-Type-Options": "nosniff",

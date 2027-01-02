@@ -1,22 +1,25 @@
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import httpcore
 from fastapi import APIRouter, Query, Request, Response
-from pydantic import Field, ValidationError, field_validator
+from pydantic import AwareDatetime, Field, IPvAnyAddress, ValidationError, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.core.audit import audit, audit_now
-from app.core.context import envelope
+from app.core.context import current_correlation_id, envelope, utcnow
 from app.core.deps import Allow, TenantDb
+from app.core.event_bus import PAYMENTS, get_bus
 from app.core.exceptions import ApiError, invalid, not_found
 from app.core.pagination import paginate
+from app.core.privacy_filter import find_violation, reject
 from app.core.rate_limit import enforce
+from app.core.security import sha256_hex
 from app.core.ssrf_guard import SsrfBlocked, check_url
-from app.db.models import ApiEndpoint, Asset, ScanAgent, ScanJob, Vulnerability
+from app.db.models import ApiEndpoint, Asset, DiscoveredShadowApi, ScanAgent, ScanJob, Vulnerability
 from app.modules.api_guardian.importer import METHODS, parse_spec
 from app.modules.api_guardian.service import ENGINE, keep_tokens
 from app.modules.assets.domains import require_verified, verified_parent
@@ -246,3 +249,63 @@ async def vulnerability(vuln_id: uuid.UUID, p: Allow("api_guardian:read"), db: T
 @router.patch("/vulnerabilities/{vuln_id}")
 async def patch_vulnerability(vuln_id: uuid.UUID, body: VulnPatch, p: Allow("api_guardian:read", "api_guardian:write"), db: TenantDb):  # fmt: skip
     return envelope(vuln_view(await patch_vuln(db, p, vuln_id, body, ENGINE)))
+
+
+# --- what the gateway really sees -----------------------------------------------------------------------------------
+class TrafficIn(Strict):
+    method: Literal["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+    path: str = Field(min_length=1, max_length=2048, pattern=r"^/")
+    status: int = Field(ge=100, le=599)
+    host: str | None = Field(default=None, max_length=253, pattern=r"^[A-Za-z0-9.-]+$")
+    actor_ref: str | None = Field(default=None, max_length=128)
+    source_ip: IPvAnyAddress | None = None
+    asset_name: str | None = Field(default=None, max_length=200)
+    occurred_at: AwareDatetime
+
+
+class RuntimeIn(Strict):
+    events: list[TrafficIn] = Field(min_length=1, max_length=1000)
+
+
+class ShadowPatch(Strict):
+    status: Literal["new", "documented", "retired", "ignored"]
+
+
+@router.post("/runtime-events", status_code=202)
+async def runtime_events(body: RuntimeIn, p: Allow("api_guardian:ingest"), response: Response):
+    """Metadata of calls from NGINX, Kong or AWS API Gateway. Send no bodies and no headers; query strings are cut off here."""
+    await enforce(f"ag_runtime:{p.org_id}", 500, 60, response)
+    events = [e.model_dump(mode="json") | {"path": e.path.split("?")[0]} for e in body.events if e.method != "OPTIONS"]
+    if found := find_violation([{k: v for k, v in e.items() if k != "path"} for e in events]):
+        raise reject(found[1], found[0], "PII_PCI_DATA_PROHIBITED")
+    from app.modules.api_guardian.runtime import shape
+
+    now, correlation = utcnow().isoformat(), current_correlation_id()
+    for e in events:  # ids leave the path before anything is queued; a hash is enough to count how many there were
+        e["path"], ids = shape(e["path"])
+        e["ids"] = sha256_hex("|".join(ids))[:16] if ids else ""
+    if events:
+        await get_bus().publish(PAYMENTS, [{"org_id": str(p.org_id), "received_at": now, "correlation_id": correlation, "kind": "runtime", "event": e} for e in events], str(p.org_id))  # fmt: skip
+    return envelope({"accepted_count": len(events), "status": "queued"})
+
+
+def shadow_view(d: DiscoveredShadowApi) -> dict[str, Any]:
+    return {"id": str(d.id), "host": d.host, "method": d.method, "path": d.normalized_path, "kind": d.kind, "status": d.status, "status_codes": d.sample_status_codes, "hit_count": d.hit_count, "bola_suspect_count": d.bola_suspect_count, "first_seen_at": d.first_seen_at, "last_seen_at": d.last_seen_at}  # fmt: skip
+
+
+@router.get("/shadow-endpoints")
+async def shadow_endpoints(p: Allow("api_guardian:read"), db: TenantDb, status: Literal["new", "documented", "retired", "ignored", "all"] = "new", cursor: str | None = None, limit: Annotated[int, Query(ge=1, le=100)] = 50):  # fmt: skip
+    d = DiscoveredShadowApi
+    stmt = select(d) if status == "all" else select(d).where(d.status == status)
+    rows, page = await paginate(db, stmt, d.last_seen_at, d.id, cursor, limit)
+    return envelope([shadow_view(r) for r in rows], page)
+
+
+@router.patch("/shadow-endpoints/{shadow_id}")
+async def patch_shadow(shadow_id: uuid.UUID, body: ShadowPatch, p: Allow("api_guardian:write"), db: TenantDb):
+    row = await db.get(DiscoveredShadowApi, shadow_id)
+    if row is None:
+        raise not_found("API")
+    before, row.status = row.status, body.status
+    await audit(db, "api_guardian.shadow.reviewed", "shadow_api", shadow_id, **p.actor, details={"api": f"{row.method} {row.host}{row.normalized_path}", "before": before, "after": body.status})  # fmt: skip
+    return envelope(shadow_view(row))

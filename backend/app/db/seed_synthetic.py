@@ -108,10 +108,37 @@ async def _seed(org: uuid.UUID, user: uuid.UUID | None) -> dict[str, Any]:
     transfers.sort(key=lambda t: t["occurred_at"])
     await process_transactions(org, [_wrap(org, t, now) for t in transfers])
     await _banking(org, now, netbank.id)
+    await _fusion(org, now, domain.id, host, transfers[-1]["asset_name"])
     cases = await correlate_org(org)
     await store_snapshot(org)
     await forget(org)
     return {"events": len(events), "transactions": len(transfers), "correlated_cases": len({c["incident_id"] for c in cases if c["incident_id"]})}  # fmt: skip
+
+
+async def _fusion(org: uuid.UUID, now: datetime, domain: uuid.UUID, host: str, asset: str) -> None:
+    """A small mule ring, an API nobody wrote down, two imitated addresses and alerts from other tools."""
+    from app.db.models import LookalikeDomain
+    from app.modules.api_guardian.runtime import process_runtime
+    from app.modules.fraudsense import mules
+    from app.modules.fraudsense.service import process_transactions
+    from app.modules.integrations.external import normalise, process_external
+
+    def pay(a: str, b: str, amount: float, minutes: int) -> dict[str, Any]:
+        event = {"external_tx_ref": f"syn_{uuid.uuid4().hex[:16]}", "account_pseudonym": a, "beneficiary_pseudonym": b, "amount": amount, "currency": "INR", "channel": "imps_api", "beneficiary_age_hours": 40.0, "occurred_at": (now - timedelta(minutes=minutes)).isoformat(), "is_synthetic": True}  # fmt: skip
+        return _wrap(org, event, now)
+
+    ring = ["acct_demo_ring1", "acct_demo_ring2", "acct_demo_ring3"]
+    await process_transactions(org, [pay(ring[0], ring[1], 84_000, 200), pay(ring[1], ring[2], 82_500, 150), pay(ring[2], ring[0], 80_000, 95)])
+    await mules.scan(org)
+    at = (now - timedelta(minutes=12)).isoformat()
+    calls = [("GET", "/v1/accounts/{id}", 200), ("GET", "/internal/export/customers", 200), ("POST", "/v1/beta-offers", 201)]
+    await process_runtime(org, [{**_wrap(org, {"method": m, "path": path, "status": code, "host": f"api.{host}", "occurred_at": at, "ids": ""}, now), "synthetic": True} for m, path, code in calls])  # fmt: skip
+    async with db_session(org_id=org) as db:
+        slug = host.split(".")[0]
+        for name, why, score in ((f"{slug}-kyc-update.example", "Your name together with 'kyc'", 86), (f"{slug}.demo-bank.example.secure-check.example", "Starts with your full address and ends somewhere else", 92)):  # fmt: skip
+            db.add(LookalikeDomain(id=uuid.uuid4(), organization_id=org, source_domain_id=domain, lookalike_domain=name, reason=why, score=score, issuer_ca="Demo CA", certificate_from=now - timedelta(days=2), detected_at=now, is_synthetic=True))  # fmt: skip
+    found = normalise("pam", [{"id": "demo-pam-1", "at": at, "actor": "dba_demo_2", "action": "select", "database": asset, "rows": 180_000}])
+    await process_external(org, [{**_wrap(org, item, now), "source": "pam", "synthetic": True} for item in found])
 
 
 async def _banking(org: uuid.UUID, now: datetime, asset: uuid.UUID) -> None:

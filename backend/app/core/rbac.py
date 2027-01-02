@@ -17,6 +17,7 @@ PERMISSIONS: dict[str, str] = {
     "api_guardian:read": "View API inventory and findings",
     "api_guardian:write": "Import and register endpoints",
     "api_guardian:scan": "Launch authorised API scans",
+    "api_guardian:ingest": "Send API traffic metadata",
     "fraudsense:read": "View transaction anomalies",
     "fraudsense:ingest": "Send transaction metadata",
     "fraudsense:review": "Record fraud review decisions",
@@ -34,6 +35,7 @@ PERMISSIONS: dict[str, str] = {
     "reports:write": "Generate and schedule reports",
     "integrations:read": "View integration status",
     "integrations:write": "Configure integrations",
+    "integrations:ingest": "Send alerts from other security tools",
     "vendors:read": "View vendors and their limits",
     "vendors:write": "Add and change vendors",
     "notifications:policy": "Change tenant escalation policy",
@@ -62,7 +64,7 @@ ROLES: dict[str, tuple[str, str, set[str]]] = {
     "security_lead": (
         "Security Lead",
         "Runs detection and incident response.",
-        _TENANT - {"org:update", "members:write", "audit:read", "bankshield:ingest", "fraudsense:ingest"},
+        _TENANT - {"org:update", "members:write", "audit:read", "bankshield:ingest", "fraudsense:ingest", "api_guardian:ingest", "integrations:ingest"},
     ),
     "security_analyst": (
         "Security Analyst",
@@ -90,4 +92,4 @@ ROLES: dict[str, tuple[str, str, set[str]]] = {
 }  # fmt: skip
 
 PRIVILEGED_ROLES = {"org_owner", "org_admin", "security_lead", "platform_super_admin"}
-API_KEY_SCOPES = {"bankshield:ingest", "fraudsense:ingest", "auditor:scan", "auditor:read"}
+API_KEY_SCOPES = {"bankshield:ingest", "fraudsense:ingest", "api_guardian:ingest", "integrations:ingest", "auditor:scan", "auditor:read"}

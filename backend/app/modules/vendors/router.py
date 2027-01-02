@@ -153,7 +153,7 @@ async def circuit_breaker(vendor_id: uuid.UUID, body: SwitchIn, p: Allow("vendor
             raise invalid("Choose an open case.", field="incident_id")
     else:
         incident = await create_incident(db, p.org_id, title=f"Vendor cut-off requested: {v.name}", summary=body.justification, severity="high", entity=f"vendor:{v.slug}", created_by=p.user_id, actor=p.actor)  # fmt: skip
-    sink = (await db.execute(select(Integration).where(Integration.kind == "soar", Integration.status.in_(["active", "degraded"])).order_by(Integration.created_at).limit(1))).scalar_one_or_none()  # fmt: skip
+    sink = (await db.execute(select(Integration).where(Integration.provider_name == "soar_webhook", Integration.status.in_(["active", "degraded"])).order_by(Integration.created_at).limit(1))).scalar_one_or_none()  # fmt: skip
     row = SoarAction(id=uuid.uuid4(), organization_id=p.org_id, incident_id=incident.id, integration_id=sink.id if sink else None, playbook="suspend_vendor_channel", target_ref=str(v.id), justification=body.justification, status="pending_approval", result_json={"vendor": v.name}, requested_by=p.user_id, expires_at=utcnow() + timedelta(hours=TTL_HOURS))  # fmt: skip
     db.add(row)
     db.add(IncidentEvidence(organization_id=p.org_id, incident_id=incident.id, evidence_type="containment", title=f"Requested: cut off {v.name}"[:200], description=body.justification, added_by=p.user_id, metadata_json={"action_id": str(row.id)}))  # fmt: skip

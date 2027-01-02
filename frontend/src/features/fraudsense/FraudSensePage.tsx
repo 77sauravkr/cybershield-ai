@@ -14,6 +14,7 @@ import { useAct, useApi, useFilters, useList } from "@/hooks/useApi";
 import { post, query } from "@/services/api";
 import { usePermission } from "@/stores/session";
 import type { FraudCase } from "@/types";
+import { MuleRings } from "./MuleRings";
 import { BlockedBeneficiaries, PaymentChecks } from "./PaymentChecks";
 
 interface Summary { distribution: { from: number; to: number; count: number }[]; volume: { day: string; total: number; flagged: number }[]; waiting_review: number; waiting_critical: number; reviewed_precision: number | null }
@@ -23,7 +24,7 @@ const DECISIONS = [["false_positive", "False positive"], ["legitimate_exception"
 
 export default function FraudSensePage() {
   const f = useFilters(["state", "account", "min_score", "case", "tab"] as const);
-  const tab = (f.values.tab || "review") as "review" | "payments" | "blocked";
+  const tab = (f.values.tab || "review") as "review" | "payments" | "rings" | "blocked";
   const review = usePermission("fraudsense:review");
   const byAccount = !!(f.values.account || f.values.min_score);
   const summary = useApi<Summary>("/fraudsense/summary", { refetchInterval: 60_000 });
@@ -38,8 +39,8 @@ export default function FraudSensePage() {
   return (
     <>
       <PageHeader title="FraudSense AI" actions={review && <Button onClick={() => setSimulating(true)}><FlaskConical aria-hidden className="size-4" />Simulate transactions</Button>}><span className="inline-block rounded border border-medium/50 bg-medium/14 px-2 py-1 text-medium">Requires human review. Not confirmed fraud.</span></PageHeader>
-      <div className="mb-4"><Tabs label="FraudSense views" value={tab} onChange={(t) => f.set("tab", t === "review" ? "" : t)} tabs={[{ id: "review", label: "Review queue" }, { id: "payments", label: "Payment checks" }, { id: "blocked", label: "Blocked beneficiaries" }]} /></div>
-      {tab === "payments" ? <PaymentChecks /> : tab === "blocked" ? <BlockedBeneficiaries /> : <div role="tabpanel" aria-label="Review queue">
+      <div className="mb-4"><Tabs label="FraudSense views" value={tab} onChange={(t) => f.set("tab", t === "review" ? "" : t)} tabs={[{ id: "review", label: "Review queue" }, { id: "payments", label: "Payment checks" }, { id: "rings", label: "Mule rings" }, { id: "blocked", label: "Blocked beneficiaries" }]} /></div>
+      {tab === "payments" ? <PaymentChecks /> : tab === "rings" ? <MuleRings /> : tab === "blocked" ? <BlockedBeneficiaries /> : <div role="tabpanel" aria-label="Review queue">
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-3"><KpiStatCard label="Waiting for review" value={summary.data?.waiting_review} note={summary.data ? `${summary.data.waiting_critical} critical` : ""} /><KpiStatCard label="Flags that reviewers agreed with" value={summary.data?.reviewed_precision == null ? null : Math.round(summary.data.reviewed_precision * 100)} unit={summary.data?.reviewed_precision == null ? undefined : "%"} note={summary.data?.reviewed_precision == null ? "Needs reviewed cases" : ""} /><KpiStatCard label="Transactions, 30 days" value={summary.data?.volume.reduce((n, v) => n + v.total, 0)} /></div>
       <div className="mb-4 grid gap-4 lg:grid-cols-2">
         <Card title="How scores are spread"><Loaded query={summary}>{(s) => <TimeSeriesChart kind="bar" xName="Score" label="Transactions by risk score" rows={s.distribution.map((b) => ({ x: `${b.from}–${b.to}`, count: b.count }))} series={[{ key: "count", name: "Transactions" }]} />}</Loaded></Card>

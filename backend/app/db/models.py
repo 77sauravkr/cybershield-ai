@@ -279,6 +279,8 @@ class Domain(Base):
     scan_frequency_hours = num(24)
     last_checked_at = ts()
     last_check_error = s(255, True)
+    known_issuers = js("[]")  # who normally issues certificates for it
+    certificates_checked_at = ts()
     is_synthetic = flag()
     created_at = now()
     __table_args__ = (
@@ -994,6 +996,75 @@ class PaymentDecision(Base):
     decided_at = ts(False)
 
 
+
+# --- 013 fusion -----------------------------------------------------------------------------------------------------
+class MuleCluster(Base):
+    __tablename__ = "mule_clusters"
+    id = pk()
+    organization_id = org()
+    cluster_hash = col(CHAR(64), nullable=False)
+    hops = col(SmallInteger, nullable=False)
+    node_refs = js("[]")
+    edges = js("[]")
+    shared_signals = js("[]")
+    total_amount = col(Numeric(18, 2, asdecimal=False), nullable=False)
+    risk_score = col(Numeric(5, 2, asdecimal=False), nullable=False)
+    status = s(24, default="open")
+    status_note = s(2000, True)
+    decided_by = ref("users")
+    export_status = s(16, default="none")
+    first_seen_at = ts(False)
+    last_seen_at = ts(False)
+    is_synthetic = flag()
+    created_at = now()
+
+
+class DiscoveredShadowApi(Base):
+    __tablename__ = "discovered_shadow_apis"
+    id = pk()
+    organization_id = org()
+    host = s(253, default="")
+    method = s(10)
+    normalized_path = s(512)
+    kind = s(16, default="undocumented")
+    status = s(16, default="new")
+    sample_status_codes = js("[]")
+    hit_count = col(BigInteger, nullable=False, server_default=text("0"))
+    bola_suspect_count = num(0)
+    first_seen_at = ts(False)
+    last_seen_at = ts(False)
+
+
+class LookalikeDomain(Base):
+    __tablename__ = "lookalike_domains"
+    id = pk()
+    organization_id = org()
+    source_domain_id = ref("domains", False, "CASCADE")
+    lookalike_domain = s(253)
+    reason = s(255)
+    score = col(SmallInteger, nullable=False)
+    issuer_ca = s(255, True)
+    certificate_from = ts()
+    detected_at = now()
+    takedown_status = s(16, default="new")
+    note = s(1000, True)
+    is_synthetic = flag()
+
+
+class OrgThreatIndicator(Base):
+    """Indicators from an organisation's own feeds. `threat_indicators` above is shared and only ever holds public data."""
+
+    __tablename__ = "org_threat_indicators"
+    organization_id = uid(ForeignKey("organizations.id"), primary_key=True)
+    ioc_type = col(String(16), primary_key=True)
+    value = col(String(255), primary_key=True)
+    source = col(String(80), primary_key=True)
+    reputation_score = col(SmallInteger, nullable=False)
+    tags = js("[]")
+    valid_until = ts()
+    updated_at = now(True)
+
+
 MIGRATION_TABLES: dict[str, list[type[Base]]] = {
     "001": [Organization, User, Role, Permission, RolePermission, UserRole, UserSession, UserToken],
     "002": [Asset, Domain, Integration, AuditLog, AuditChainHead],
@@ -1005,5 +1076,6 @@ MIGRATION_TABLES: dict[str, list[type[Base]]] = {
     "008": [Incident, IncidentEvidence, ReportSchedule],
     "009": [KevEntry, VulnAdvisory, ThreatIndicator, FeedStatus, DemoInquiry],
     "010": [SsoConnection, WebauthnCredential, SoarAction, ScanAgent],
+    "013": [MuleCluster, DiscoveredShadowApi, LookalikeDomain, OrgThreatIndicator],
     "012": [VendorPartner, WorkflowAuditEvent, BeneficiaryCooldown, PaymentDecision],
 }

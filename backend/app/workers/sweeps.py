@@ -57,6 +57,7 @@ async def purge_tenant(org_id: uuid.UUID) -> None:
             "DELETE FROM transactions_metadata WHERE occurred_at < :c AND organization_id = app_current_org_id()",
             "DELETE FROM payment_decisions WHERE decided_at < :c AND organization_id = app_current_org_id()",
             "DELETE FROM workflow_audit_events WHERE occurred_at < :c AND organization_id = app_current_org_id()",
+            "DELETE FROM mule_clusters WHERE last_seen_at < :c AND organization_id = app_current_org_id()",
             "DELETE FROM risk_scores WHERE calculated_at < :c AND organization_id = app_current_org_id()",
             "DELETE FROM model_predictions WHERE created_at < :c AND organization_id = app_current_org_id()",
             "DELETE FROM notifications WHERE created_at < :c AND organization_id = app_current_org_id()",
@@ -91,8 +92,11 @@ async def snapshot_posture(org_id: uuid.UUID) -> None:
 
 async def run_sweep(name: str) -> Any:
     from app.modules.api_guardian.service import scheduled_scans
+    from app.modules.fraudsense.mules import sweep as mule_sweep
     from app.modules.integrations.aws import sweep as aws_sweep
     from app.modules.intelligence_hub.correlator import correlate_org
+    from app.modules.intelligence_hub.stix import sweep as feed_sweep
+    from app.modules.leakwatch.lookalikes import sweep as lookalike_sweep
     from app.modules.leakwatch.service import sweep as leak_sweep
     from app.modules.notifications.delivery import escalate, send_digests
     from app.modules.reports.service import run_schedules
@@ -100,6 +104,7 @@ async def run_sweep(name: str) -> Any:
     per_org: dict[str, Callable[[uuid.UUID], Awaitable[Any]]] = {
         "correlate": correlate_org, "leakwatch": leak_sweep, "escalate": escalate, "digests": send_digests, "reports": run_schedules,
         "stale_jobs": close_stale_jobs, "retention": purge_tenant, "posture": snapshot_posture, "api_scans": scheduled_scans, "aws": aws_sweep,
+        "mules": mule_sweep, "own_feeds": feed_sweep, "lookalikes": lookalike_sweep,
     }  # fmt: skip
     if name in per_org:
         return await for_each_org(per_org[name])

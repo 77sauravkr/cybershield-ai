@@ -3,9 +3,9 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Query, Request, Response
 from pydantic import Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from app.core.audit import audit
 from app.core.config import get_settings
@@ -21,6 +21,8 @@ from app.db.models import (  # fmt: skip
     Domain,
     ExposedAsset,
     Incident,
+    Integration,
+    OrgThreatIndicator,
     SecurityEvent,
     ThreatAlert,
     TransactionMetadata,
@@ -29,6 +31,7 @@ from app.db.models import (  # fmt: skip
 from app.modules.auth.schemas import Strict
 from app.modules.bankshield.router import AlertPatch, _events, event_view, list_alerts, patch_alert_row
 from app.modules.intelligence_hub import brief as briefs
+from app.modules.intelligence_hub import stix
 from app.modules.intelligence_hub.alerts import alert_view
 from app.modules.intelligence_hub.catalog import RULES, THRESHOLD
 from app.modules.intelligence_hub.correlator import correlate_org
@@ -256,3 +259,45 @@ async def search(user: CurrentUser, db: TenantDb, q: Annotated[str, Query(min_le
     await add("auditor:read", Vulnerability, Vulnerability.title, "Finding", lambda r: r.title, lambda r: "/auditor" if r.source_engine == "securebank_auditor" else "/api-guardian")  # fmt: skip
     unique = {(r["kind"], r["id"]): r for r in out}
     return envelope(for_reader(user, list(unique.values())[:25]))
+
+
+# --- the organisation's own indicator feeds -------------------------------------------------------------------------
+class FeedSyncIn(Strict):
+    integration_id: uuid.UUID
+
+
+@router.get("/feeds/own")
+async def own_feeds(p: Allow("intelligence:read"), db: TenantDb):
+    return envelope(await stix.count(db))
+
+
+@router.post("/feeds/stix-import")
+async def stix_import(request: Request, p: Allow("integrations:write"), db: TenantDb, response: Response, source: Annotated[str, Query(min_length=2, max_length=80, pattern=r"^[\w .-]+$")]):  # fmt: skip
+    """A STIX 2.1 bundle as the request body, for feeds that arrive as a file."""
+    await enforce(f"stix:{p.org_id}", 10, 60, response)
+    try:
+        objects = stix.bundle(await request.body())
+    except ValueError as exc:
+        raise ApiError(422, "INVALID_STIX", "This is not a STIX 2.1 bundle.") from exc
+    items, skipped = stix.read_objects(objects)
+    stored = await stix.store(db, p.org_id, source, items)
+    await audit(db, "intelligence.feed.imported", "feed", None, **p.actor, details={"source": source, "stored": stored, "skipped": skipped})
+    return envelope({"stored": stored, "skipped": skipped})
+
+
+@router.delete("/feeds/own")
+async def drop_feed(p: Allow("integrations:write"), db: TenantDb, source: Annotated[str, Query(min_length=2, max_length=80)]):
+    done = await db.execute(delete(OrgThreatIndicator).where(OrgThreatIndicator.source == source))
+    await audit(db, "intelligence.feed.removed", "feed", None, **p.actor, details={"source": source, "removed": done.rowcount})  # type: ignore[attr-defined]
+    return envelope({"removed": done.rowcount})  # type: ignore[attr-defined]
+
+
+@router.post("/feeds/stix-sync")
+async def stix_sync(body: FeedSyncIn, p: Allow("integrations:write"), db: TenantDb, response: Response):
+    await enforce(f"stix_sync:{p.org_id}", 6, 60, response)
+    row = await db.get(Integration, body.integration_id)
+    if row is None or row.provider_name != "taxii" or row.status in ("deleted", "disabled"):
+        raise not_found("Feed")
+    await audit(db, "intelligence.feed.synced", "integration", row.id, **p.actor)
+    await db.commit()
+    return envelope(await stix.pull(p.org_id, row.id))

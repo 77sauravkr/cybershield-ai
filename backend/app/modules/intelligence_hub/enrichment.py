@@ -5,13 +5,14 @@ import logging
 from typing import Any
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.context import utcnow
 from app.core.redis import get_redis
 from app.core.ssrf_guard import is_public_ip
-from app.db.models import KevEntry, ThreatIndicator, VulnAdvisory
+from app.db.models import KevEntry, OrgThreatIndicator, ThreatIndicator, VulnAdvisory
 
 log = logging.getLogger("cybershield.intel")
 
@@ -32,7 +33,25 @@ async def _abuseipdb(ip: str) -> dict[str, Any] | None:
         return None
 
 
+async def _own(db: AsyncSession, kind: str, value: str) -> list[OrgThreatIndicator]:
+    """This organisation's own feeds. Row security keeps every other organisation's out."""
+    t = OrgThreatIndicator
+    return list((await db.execute(select(t).where(t.ioc_type == kind, t.value == value, or_(t.valid_until.is_(None), t.valid_until > utcnow())))).scalars())  # fmt: skip
+
+
 async def ip_reputation(db: AsyncSession, ip: str) -> dict[str, Any]:
+    """Shared knowledge first, then the organisation's own feeds on top. The shared part never learns about the own part."""
+    shared = await _shared_reputation(db, ip)
+    own = await _own(db, "ip", ip)
+    if not own:
+        return shared
+    return {
+        "score": max([r.reputation_score for r in own] + [shared["score"] or 0]), "sources": shared["sources"] + sorted({r.source for r in own}),
+        "tags": sorted(set(shared["tags"]) | {t for r in own for t in r.tags}),
+    }  # fmt: skip
+
+
+async def _shared_reputation(db: AsyncSession, ip: str) -> dict[str, Any]:
     """`score` is None when nothing is known: an outage never blocks the sign-in pipeline."""
     key = f"intel:ip:{ip}"
     if cached := await get_redis().get(key):
@@ -61,7 +80,8 @@ async def lookup_ioc(db: AsyncSession, kind: str, value: str) -> dict[str, Any]:
             "reputation_score": score, "sources": result["sources"], "tags": result["tags"], "geo": lookup(value),
         }  # fmt: skip
     if kind in ("domain", "hash"):
-        rows = (await db.execute(select(ThreatIndicator).where(ThreatIndicator.ioc_type == kind, ThreatIndicator.value == value))).scalars().all()  # fmt: skip
+        rows: list[Any] = list((await db.execute(select(ThreatIndicator).where(ThreatIndicator.ioc_type == kind, ThreatIndicator.value == value))).scalars())  # fmt: skip
+        rows += await _own(db, kind, value)
         score = max((r.reputation_score for r in rows), default=None)
         return {"ioc_type": kind, "value": value, "verdict": "unknown" if score is None else "malicious" if score >= 75 else "suspicious", "reputation_score": score, "sources": [r.source for r in rows], "tags": sorted({t for r in rows for t in r.tags})}  # fmt: skip
     kev = await db.get(KevEntry, value)

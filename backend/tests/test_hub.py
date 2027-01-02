@@ -1,8 +1,10 @@
 import json
 
 import pytest
+from sqlalchemy import text
 
 from app.db.seed_synthetic import seed_sandbox
+from app.db.session import db_session
 from tests.conftest import make_tenant
 
 
@@ -39,13 +41,16 @@ async def test_dashboards(seeded):
     assert 0 < data["enterprise_risk_score"] <= 100 and len(data["engines"]) == 5 and all(c["score"] is not None for c in data["engines"])
     real = (await seeded.owner.get("/intelligence/risk-posture?exclude_synthetic=true"))["data"]
     assert real["incidents"]["open_by_priority"] == {} and real["enterprise_risk_score"] < data["enterprise_risk_score"]
-    assert len((await seeded.owner.get("/intelligence/rules"))["data"]) == 12
+    assert len((await seeded.owner.get("/intelligence/rules"))["data"]) == 13
     graph = (await seeded.owner.get("/intelligence/graph"))["data"]
     assert {"asset", "alert", "incident", "vulnerability", "account"} <= {n["kind"] for n in graph["nodes"]} and graph["edges"]
     ids = {n["id"] for n in graph["nodes"]}
     assert all(e["source"] in ids and e["target"] in ids for e in graph["edges"])
     for path in ("/bankshield/summary", "/auditor/summary", "/api-guardian/summary", "/fraudsense/summary", "/leakwatch/breach-history", "/assets/attack-surface", "/intelligence/events", "/intelligence/alerts", "/notifications", "/bankshield/logins", "/bankshield/risk-scores", "/bankshield/suspicious-activities"):
         assert (await seeded.owner.get(path))["data"], path
+    async with db_session(org_id=seeded.id) as db:  # nothing that the demo makes up may pass for real
+        for table in ("threat_alerts", "incidents", "mule_clusters", "lookalike_domains", "payment_decisions", "workflow_audit_events", "transactions_metadata"):
+            assert await db.scalar(text(f"SELECT count(*) FROM {table} WHERE NOT is_synthetic")) == 0, table  # noqa: S608
 
 
 async def test_intel_and_search(seeded):

@@ -28,7 +28,7 @@ if settings.redis_url.startswith("rediss://"):  # ElastiCache in-transit encrypt
     celery.conf.broker_use_ssl = {"ssl_cert_reqs": ssl.CERT_REQUIRED}
 SWEEPS = {
     "heartbeat": (60.0, "notifications"), "escalate": (60.0, "notifications"), "correlate": (300.0, "correlator"), "stale_jobs": (300.0, "correlator"),
-    "aws": (300.0, "scans"),
+    "aws": (300.0, "scans"), "own_feeds": (300.0, "scans"), "mules": (900.0, "correlator"), "lookalikes": (crontab(minute="25"), "scans"),
     "leakwatch": (crontab(minute="10"), "scans"), "api_scans": (crontab(minute="40", hour="2"), "scans"), "reports": (crontab(minute="*/15"), "reports"),
     "digests": (crontab(minute="30", hour="3"), "notifications"), "posture": (crontab(minute="5"), "correlator"), "drift": (crontab(minute="15", hour="1"), "ml"),
     "retention": (crontab(minute="45", hour="20"), "correlator"), "partitions": (crontab(minute="0", hour="19"), "correlator"),

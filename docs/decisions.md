@@ -38,9 +38,16 @@ Choices made while building, where the blueprint left a question open or contrad
 | 32 | A vendor over its limit, or with a cut-off request waiting, has its payments on hold for 60 minutes | Two people need time, and money leaves within minutes. One analyst can start this hold, so it ends by itself | Setting in code |
 | 33 | Cutting a vendor off revokes its key first and tells the bank's gateway second | The cut must work even if the gateway cannot be reached; the case shows if it was not told | None needed |
 | 34 | `payment_decisions` was added to the planned tables | Held payments need a queue, a person's answer and a record | Medium |
+| 35 | Mule rings are searched within one organisation only | Row security keeps organisations apart, and pseudonyms differ between banks. Confirmed groups can be exported, signed, for another bank to check its own side. There is no official format that we know of, so the file says its own (`cybershield-mule-ring/1`) | Large |
+| 36 | A step in a ring must come after the one before it, within a day, with 80% of the money | Otherwise every shop that pays a supplier would look like a ring | Setting in code |
+| 37 | A shared device or address counts only together with money between the accounts | Families share devices | Small |
+| 38 | Ids are taken out of API paths before they are queued | They can be account numbers. Counting needs only a short hash | None needed |
+| 39 | Own indicator feeds live in their own table with row security | In the shared table one customer's wrong feed would have affected all others | None needed |
+| 40 | Lookalike domains use the certificate log and DNS questions, and never open the other site | Opening it would tell the attacker, and is not ours to do. crt.sh learns the name that was looked up; monitoring can be switched off for each domain | Small |
+| 41 | Each containment tool has a fixed address or a strictly checked one | A changed setting must not send an admin token to somebody else | None needed |
 
 Tables beyond the blueprint's 26: user_tokens, audit_chain_heads, suppression_rules, report_schedules, kev_catalog, vuln_advisories, threat_indicators,
-feed_status, demo_inquiries, sso_connections, webauthn_credentials, soar_actions, scan_agents, payment_decisions.
+feed_status, demo_inquiries, sso_connections, webauthn_credentials, soar_actions, scan_agents, payment_decisions, org_threat_indicators.
 
 Sources for the AWS choices: [ECS blue/green with a load balancer](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/alb-resources-for-blue-green.html),
 [Fluent Bit configuration from S3](https://github.com/aws/aws-for-fluent-bit/blob/mainline/use_cases/init-process-for-fluent-bit/README.md).

@@ -1,3 +1,6 @@
+import csv
+import io
+import json
 import random
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -17,16 +20,18 @@ from app.core.metrics import EVENTS_INGESTED
 from app.core.pagination import paginate
 from app.core.privacy_filter import find_violation, reject
 from app.core.rate_limit import enforce
+from app.core.security import create_jwt, public_signing_key, sha256_hex
 from app.db.models import (
     BeneficiaryCooldown,
     ModelPrediction,
+    MuleCluster,
     PaymentDecision,
     ThreatAlert,
     TransactionMetadata,
     VendorPartner,
 )
 from app.modules.auth.schemas import Strict
-from app.modules.fraudsense import service, simulator, state, sync
+from app.modules.fraudsense import mules, service, simulator, state, sync
 
 router = APIRouter(prefix="/api/v1/fraudsense", tags=["fraudsense"])
 Limit = Annotated[int, Query(ge=1, le=100)]
@@ -331,3 +336,90 @@ async def unblock(block_id: uuid.UUID, p: Allow("fraudsense:review"), db: Tenant
     await db.commit()
     await state.load_blocks(p.org_id)
     return envelope({"deleted": True})
+
+
+# --- possible mule rings --------------------------------------------------------------------------------------------
+class RingDecision(Strict):
+    status: Literal["confirmed_by_analyst", "dismissed", "open"]
+    note: str = Field(min_length=10, max_length=2000)
+
+
+class RingExport(Strict):
+    format: Literal["json", "csv"] = "json"
+
+
+def ring_view(m: MuleCluster) -> dict[str, Any]:
+    return {
+        "id": str(m.id), "hops": m.hops, "nodes": m.node_refs, "edges": m.edges, "signals": m.shared_signals, "total_amount": m.total_amount, "risk_score": m.risk_score, "status": m.status, "status_note": m.status_note,
+        "export_status": m.export_status, "first_seen_at": m.first_seen_at, "last_seen_at": m.last_seen_at, "is_synthetic": m.is_synthetic,
+    }  # fmt: skip
+
+
+async def _ring(db: TenantDb, ring_id: uuid.UUID) -> MuleCluster:
+    row = await db.get(MuleCluster, ring_id, with_for_update=True)
+    if row is None:
+        raise not_found("Group")
+    return row
+
+
+@router.get("/mule-clusters")
+async def rings(p: Allow("fraudsense:read"), db: TenantDb, state_: Annotated[Literal["open", "confirmed_by_analyst", "dismissed", "all"], Query(alias="state")] = "open", cursor: str | None = None, limit: Limit = 25):  # fmt: skip
+    m = MuleCluster
+    stmt = select(m) if state_ == "all" else select(m).where(m.status == state_)
+    rows, page = await paginate(db, stmt, m.risk_score, m.id, cursor, limit)
+    return envelope([ring_view(r) for r in rows], page)
+
+
+@router.get("/mule-clusters/signing-key")
+async def signing_key(p: Allow("fraudsense:read")):
+    """Give this to the other bank, so that it can check the signature of an export."""
+    return envelope({"algorithm": "EdDSA or RS256, as the token header says", "public_key_pem": public_signing_key()})
+
+
+@router.post("/mule-clusters/scan")
+async def scan_rings(p: Allow("fraudsense:review"), response: Response, hours: Annotated[int, Query(ge=24, le=168)] = 72):
+    await enforce(f"fs_rings:{p.org_id}", 6, 300, response)
+    return envelope(await mules.scan(p.org_id, hours))
+
+
+@router.get("/mule-clusters/{ring_id}")
+async def ring(ring_id: uuid.UUID, p: Allow("fraudsense:read"), db: TenantDb):
+    return envelope(ring_view(await _ring(db, ring_id)))
+
+
+@router.post("/mule-clusters/{ring_id}/decision")
+async def decide_ring(ring_id: uuid.UUID, body: RingDecision, p: Allow("fraudsense:review"), db: TenantDb):
+    row = await _ring(db, ring_id)
+    before, row.status, row.status_note, row.decided_by = row.status, body.status, body.note, p.user_id
+    await audit(db, "fraudsense.ring.decided", "mule_cluster", ring_id, **p.actor, details={"before": before, "after": body.status, "note": body.note})
+    return envelope(ring_view(row))
+
+
+@router.post("/mule-clusters/{ring_id}/export")
+async def export_ring(ring_id: uuid.UUID, body: RingExport, p: Allow("fraudsense:review"), db: TenantDb):
+    """The list another bank needs to look at its own side. Only for groups that a person has confirmed."""
+    from app.modules.reports.service import neutral
+
+    check_fresh_mfa(p)
+    row = await _ring(db, ring_id)
+    if row.status != "confirmed_by_analyst":
+        raise ApiError(409, "NOT_CONFIRMED", "A person has to confirm this group before it is shared.")
+    head = {
+        "format": "cybershield-mule-ring/1", "group_id": str(row.id), "created_at": utcnow().isoformat(), "currency": "INR", "risk_score": float(row.risk_score),
+        "note": "Accounts are pseudonyms of the sending bank. This is a request to check, not proof of fraud.", "is_synthetic": row.is_synthetic,
+    }  # fmt: skip
+    if body.format == "json":
+        content = json.dumps({**head, "accounts": row.node_refs, "transfers": row.edges, "findings": row.shared_signals}, sort_keys=True, default=str)
+    else:
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerows([[k, neutral(v)] for k, v in head.items()])
+        writer.writerow([])
+        writer.writerow(["from_account", "to_account", "amount", "transfers", "first", "last"])
+        writer.writerows([[neutral(e["from"]), neutral(e["to"]), e["amount"], e["count"], e["first"], e["last"]] for e in row.edges])
+        content = out.getvalue()
+    digest = sha256_hex(content)
+    row.export_status = "exported"
+    await audit(db, "fraudsense.ring.exported", "mule_cluster", ring_id, **p.actor, details={"format": body.format, "sha256": digest})
+    signature = create_jwt({"sub": str(row.id), "sha256": digest}, timedelta(days=365), "mule_export")
+    return envelope({"filename": f"mule-ring-{str(row.id)[:8]}.{body.format}", "content": content, "sha256": digest, "signature": signature})

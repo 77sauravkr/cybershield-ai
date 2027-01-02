@@ -14,6 +14,7 @@ import { useAct, useApi, useFilters, useList } from "@/hooks/useApi";
 import { post, query } from "@/services/api";
 import { usePermission } from "@/stores/session";
 import type { Endpoint, ScanJob, Vulnerability } from "@/types";
+import { ShadowApis } from "./ShadowApis";
 
 interface Summary { endpoints: number; endpoints_scanned: number; open_by_severity: Record<string, number>; owasp: { category: string; count: number; worst_cvss: number }[] }
 interface Agent { id: string; name: string; status: string; online: boolean }
@@ -26,7 +27,7 @@ export const RUNNING = ["queued", "running"];
 
 export default function ApiGuardianPage() {
   const f = useFilters(["tab", "severity", "status", "search"] as const);
-  const tab = (f.values.tab || "findings") as "findings" | "endpoints" | "scans";
+  const tab = (f.values.tab || "findings") as "findings" | "endpoints" | "shadow" | "scans";
   const write = usePermission("api_guardian:write");
   const scan = usePermission("api_guardian:scan");
   const [modal, setModal] = useState<"" | "import" | "scan">("");
@@ -51,11 +52,12 @@ export default function ApiGuardianPage() {
         <Card title="OWASP API Top 10"><Loaded query={summary}>{(s) => s.owasp.length ? <BarList label="Open findings by OWASP category" items={s.owasp.map((o) => ({ key: o.category, name: o.category, value: o.count }))} /> : <EmptyState title="Nothing open">Run a scan to test your endpoints.</EmptyState>}</Loaded></Card>
       </div>
       <div className="card">
-        <Tabs label="API Guardian lists" value={tab} onChange={(t) => f.set("tab", t)} tabs={[{ id: "findings", label: "Findings" }, { id: "endpoints", label: "Endpoints" }, { id: "scans", label: "Scans" }]} />
+        <Tabs label="API Guardian lists" value={tab} onChange={(t) => f.set("tab", t)} tabs={[{ id: "findings", label: "Findings" }, { id: "endpoints", label: "Endpoints" }, { id: "shadow", label: "Missing from inventory" }, { id: "scans", label: "Scans" }]} />
         <div role="tabpanel" aria-label={words(tab)}>
           {tab === "findings" && <><div className="px-4 pt-4"><FilterToolbar values={{ severity: f.values.severity, status: f.values.status }} onChange={(n, v) => f.set(n as "severity", v)} onClear={() => { f.set("severity", ""); f.set("status", ""); }} facets={[{ name: "severity", label: "Severity", options: FINDING_SEVERITY }, { name: "status", label: "Status", all: "Status: open", options: FINDING_STATUS.slice(1) }]} /></div>
             <TelemetryTable label="API findings" columns={findingColumns([{ id: "owasp", header: "OWASP", accessorKey: "owasp_category", cell: ({ row }) => row.original.owasp_category?.split(" ")[0], meta: { mono: true } }])} rows={findings.rows} rowId={(v) => v.id} rowLabel={(v) => v.title} onRow={setFinding} query={findings} empty={<EmptyState title="No findings">Import your API file, then run a scan.</EmptyState>} /></>}
           {tab === "endpoints" && <><div className="px-4 pt-4"><FilterToolbar search={{ name: "search", label: "Path" }} facets={[]} values={{ search: f.values.search }} onChange={(_, v) => f.set("search", v)} onClear={() => f.set("search", "")} /></div><TelemetryTable label="API endpoints" columns={endpointColumns} rows={endpoints.rows} rowId={(e) => e.id} query={endpoints} empty={<EmptyState title="No endpoints" action={write && <Button onClick={() => setModal("import")}>Import API file</Button>}>Upload an OpenAPI 3 or Postman file to build the inventory.</EmptyState>} /></>}
+          {tab === "shadow" && <ShadowApis />}
           {tab === "scans" && <ScanTable scans={scans} />}
         </div>
       </div>

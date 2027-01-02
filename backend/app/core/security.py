@@ -126,6 +126,10 @@ def _jwt_keys() -> tuple[bytes, bytes, str]:
     return private_pem, public_pem, sha256_hex(public_pem)[:16]
 
 
+def public_signing_key() -> str:
+    return _jwt_keys()[1].decode()
+
+
 def create_jwt(claims: dict[str, Any], ttl: timedelta, audience: str) -> str:
     private_pem, _, kid = _jwt_keys()
     now = utcnow()

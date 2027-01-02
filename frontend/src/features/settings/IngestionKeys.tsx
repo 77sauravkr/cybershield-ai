@@ -14,7 +14,7 @@ export interface Key {
 interface Secrets { api_key?: string; signing_secret?: string | null }
 interface Form { label: string; scopes: string[]; networks: string; days: string; cert: string; signed: boolean }
 
-const SCOPES: [string, string][] = [["bankshield:ingest", "Send sign-in events"], ["fraudsense:ingest", "Send transactions"], ["auditor:scan", "Start scans from CI"], ["auditor:read", "Read scan results from CI"]];
+const SCOPES: [string, string][] = [["bankshield:ingest", "Send sign-in events"], ["fraudsense:ingest", "Send transactions"], ["api_guardian:ingest", "Send API traffic metadata"], ["integrations:ingest", "Send alerts from other security tools"], ["auditor:scan", "Start scans from CI"], ["auditor:read", "Read scan results from CI"]];
 const DAY = 86_400_000;
 const SOON = 14;
 

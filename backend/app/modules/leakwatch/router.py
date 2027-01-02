@@ -13,7 +13,7 @@ from app.core.exceptions import ApiError, not_found
 from app.core.pagination import paginate
 from app.core.privacy_filter import hides_identifiers, mask_email
 from app.core.rate_limit import enforce
-from app.db.models import Domain, ExposedAsset, ThreatAlert
+from app.db.models import Domain, ExposedAsset, LookalikeDomain, ThreatAlert
 from app.modules.assets import domains as ownership
 from app.modules.auth.schemas import Strict
 from app.modules.findings.service import get_job, job_view
@@ -177,3 +177,47 @@ async def config(body: ConfigIn, p: Allow("leakwatch:manage"), db: TenantDb):
         domain.scan_frequency_hours = body.scan_frequency_hours
     await audit(db, "leakwatch.config.updated", "domain", domain.id, **p.actor, details=body.model_dump(mode="json", exclude_none=True))  # fmt: skip
     return envelope(ownership.domain_view(domain))
+
+
+# --- imitations of your domains -------------------------------------------------------------------------------------
+class LookalikePatch(Strict):
+    takedown_status: Literal["new", "reported", "taken_down", "ours", "harmless"]
+    note: str | None = Field(default=None, max_length=1000)
+
+
+def lookalike_view(x: LookalikeDomain, source: str) -> dict:
+    return {"id": str(x.id), "domain": x.lookalike_domain, "imitates": source, "reason": x.reason, "score": x.score, "issuer": x.issuer_ca, "certificate_from": x.certificate_from, "detected_at": x.detected_at, "takedown_status": x.takedown_status, "note": x.note, "is_synthetic": x.is_synthetic}  # fmt: skip
+
+
+@router.get("/lookalike-domains")
+async def lookalikes(p: Allow("leakwatch:read"), db: TenantDb, status: Literal["new", "reported", "taken_down", "ours", "harmless", "all"] = "new", cursor: str | None = None, limit: Annotated[int, Query(ge=1, le=100)] = 50):  # fmt: skip
+    x = LookalikeDomain
+    stmt = select(x) if status == "all" else select(x).where(x.takedown_status == status)
+    rows, page = await paginate(db, stmt, x.score, x.id, cursor, limit)
+    names = dict((await db.execute(select(Domain.id, Domain.domain_name))).tuples().all())
+    return envelope([lookalike_view(r, names.get(r.source_domain_id, "")) for r in rows], page)
+
+
+@router.patch("/lookalike-domains/{lookalike_id}")
+async def patch_lookalike(lookalike_id: uuid.UUID, body: LookalikePatch, p: Allow("leakwatch:manage"), db: TenantDb):
+    row = await db.get(LookalikeDomain, lookalike_id)
+    if row is None:
+        raise not_found("Address")
+    before, row.takedown_status = row.takedown_status, body.takedown_status
+    row.note = body.note if body.note is not None else row.note
+    await audit(db, "leakwatch.lookalike.updated", "lookalike_domain", lookalike_id, **p.actor, details={"domain": row.lookalike_domain, "before": before, "after": body.takedown_status})  # fmt: skip
+    return envelope(lookalike_view(row, (await db.get(Domain, row.source_domain_id)).domain_name))
+
+
+@router.post("/domains/{domain_id}/lookalikes", status_code=202)
+async def check_lookalikes(domain_id: uuid.UUID, p: Allow("leakwatch:manage"), db: TenantDb, response: Response):
+    domain = await db.get(Domain, domain_id)
+    if domain is None:
+        raise not_found("Domain")
+    if domain.verification_status != "verified":
+        raise ApiError(403, "DOMAIN_UNVERIFIED", "Verify ownership of this domain first.")
+    await enforce(f"lw_lookalikes:{domain_id}", 3, 3600, response)
+    await audit(db, "leakwatch.lookalikes.requested", "domain", domain_id, **p.actor)
+    await db.commit()
+    await enqueue("run_lookalikes", org_id=str(p.org_id), domain_id=str(domain_id))
+    return envelope({"status": "queued"})

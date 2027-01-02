@@ -12,6 +12,7 @@ import { del, patch, post, query } from "@/services/api";
 import { usePermission } from "@/stores/session";
 import type { Domain, Exposure } from "@/types";
 import { DomainProof } from "./DomainProof";
+import { Lookalikes } from "./Lookalikes";
 
 interface Breach { breach_name: string; breach_date: string | null; accounts: number; open: number; score: number; detected_at: string }
 const REMEDIATION = [["open", "Open"], ["notified_user", "User notified"], ["password_reset_confirmed", "Password reset confirmed"], ["false_positive", "False positive"]].map(([value, label]) => ({ value, label }));
@@ -45,6 +46,7 @@ export default function LeakWatchPage() {
           </li>
         ))}</ul>
       )}</Loaded></Card>
+      <Lookalikes domains={domains.data ?? []} />
       <div className="mb-4 grid gap-4 lg:grid-cols-[2fr_3fr]">
         <Card title="Open exposures by severity">{open.isPending ? null : <SeverityDonut label="Open exposures by severity" counts={counts} />}</Card>
         <Card title="Breach timeline"><Loaded query={history}>{() => months.length ? <TimeSeriesChart kind="bar" height={170} xName="Month" label="Exposed identities by breach month" rows={months.map(([m, n]) => ({ x: new Date(`${m}-01T00:00:00Z`).toLocaleDateString("en-IN", { month: "short", year: "numeric", timeZone: "UTC" }), n }))} series={[{ key: "n", name: "Exposed identities", color: SEVERITY_COLORS.high }]} /> : <EmptyState title="No breaches found" />}</Loaded></Card>

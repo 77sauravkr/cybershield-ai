@@ -97,6 +97,54 @@ Make one key for each partner and choose it on the Vendors page. Its calls and p
 go on hold for 60 minutes. Cutting a vendor off needs two people. Connect a containment webhook under Integrations, and your gateway gets
 `{"type": "containment_action", "action": "suspend_vendor_channel", "vendor": "..."}`; the vendor's key is revoked in any case.
 
+## Send your gateway's traffic metadata
+
+Finds APIs that nobody wrote down, retired ones that still answer, and callers who walk through other people's ids. Scope `api_guardian:ingest`, up to 1,000 calls in one request.
+
+```bash
+curl -X POST "$BASE/api-guardian/runtime-events" -H "X-API-Key: $KEY" -H "Content-Type: application/json" -d '{
+  "events": [{"method": "GET", "path": "/v1/accounts/88123", "status": 200, "host": "api.bank.example", "actor_ref": "usr_8f2c", "occurred_at": "2027-01-02T10:15:00+05:30"}]}'
+```
+
+Send no headers and no bodies. Query strings are cut off, and ids are taken out of the path before anything is stored. NGINX: write these fields with `log_format ... escape=json`
+and forward them with your log shipper. Kong: the HTTP Log plugin. AWS API Gateway: access logs in JSON. Each needs a small mapping to the field names above.
+
+## Forward alerts from other security tools
+
+Scope `integrations:ingest`. Send the records as the tool writes them, up to 500 in one request: `{"source": "...", "events": [...]}` to `/integrations/waf-edr-cloud/ingest`.
+
+| `source` | Record | Raises an alert for |
+|---|---|---|
+| `cloudflare_waf` | Logpush firewall events | 200 blocked requests to one host, or 100 from one address, in 5 minutes |
+| `aws_waf` | WAF logs | The same |
+| `entra_id` | Graph `directoryAudits` | New role members, consent, weaker sign-in rules, federation changes |
+| `defender_cloud` | Defender for Cloud continuous export | Every alert |
+| `gcp_scc` | Security Command Center notification | Every active finding |
+| `aws_cloudtrail` | CloudTrail events | Changes of rights, logging or keys, and anything by the root user |
+| `crowdstrike` | Falcon `DetectionSummaryEvent` | Every detection |
+| `defender_endpoint` | Defender for Endpoint alert | Every alert |
+| `wazuh` | Wazuh alert | Level 7 and above |
+| `pam` | `{"id", "at", "actor", "action", "database", "rows", "approved"}` | 10,000 rows or more, and drop, grant or disable_audit |
+
+Name the computer or system like the asset in our inventory, and the alert is linked to it. A batch with one wrong record is refused as a whole and names it. These mappings were
+written from the vendors' documented formats and tested with sample records. **They have not yet been tried with a live account of each vendor.**
+
+## Use your own lists of bad addresses
+
+Integrations, Incoming alerts and lists: upload a STIX 2.1 file, or connect a TAXII 2.1 collection under Services (MISP can serve both). Only your organisation uses them.
+Simple "this or that" patterns are read. Patterns that combine conditions, private addresses and whole networks are left out, because half of a condition would raise false alarms.
+
+## Let two people act in your own tools
+
+Integrations, Services: Okta, Microsoft Entra ID, Cloudflare and AWS WAF. Nothing happens without a request by one person and an approval by another.
+
+| Tool | Rights it needs |
+|---|---|
+| Okta | An API token of an administrator who may end sessions, suspend people and expire passwords |
+| Entra ID | An app registration with `User.RevokeSessions.All` and `User.EnableDisableAccount.All` |
+| Cloudflare | A token with Account Firewall Access Rules: Edit |
+| AWS WAF | A role that trusts our account with the shown External ID, with `wafv2:GetIPSet` and `wafv2:UpdateIPSet` on one IP set |
+
 ## Sign your requests
 
 Recommended for banks. A signature stops a captured request from being changed or sent again. Org Settings, Ingestion keys, Change, Create signing secret. First send

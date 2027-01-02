@@ -8,13 +8,16 @@ import { useAct, useApi, useFilters } from "@/hooks/useApi";
 import { del, patch, post } from "@/services/api";
 import { toast } from "@/stores/ui";
 import { usePermission } from "@/stores/session";
+import { Incoming } from "./Incoming";
 import { ScanAgents } from "./ScanAgents";
 
-export interface Provider { provider_name: string; kind: string; label: string; credential_fields: string[]; config_fields: string[]; purpose: string }
+export interface Provider { provider_name: string; kind: string; label: string; credential_fields: string[]; optional_fields: string[]; config_fields: string[]; purpose: string }
 interface Integration { id: string; provider_name: string; provider_label: string; kind: string; display_name: string; status: string; config: Record<string, unknown>; credentials: Record<string, string>; last_health_check_at: string | null; last_error: string | null; created_at: string }
 const FIELD: Record<string, [string, string?]> = {
   webhook_url: ["Webhook address", "Must start with https:// and be reachable from the internet."], routing_key: ["Routing key"], hec_token: ["HEC token"], signing_secret: ["Signing secret", "Leave empty and we create one for you."], api_key: ["API key"],
   role_arn: ["Role ARN", "A read-only role in your AWS account."], region: ["AWS region"], services: ["Services"], external_id: ["External ID"], sync_interval_minutes: ["Checks every (minutes)"],
+  org_url: ["Okta address", "Such as https://yourbank.okta.com."], api_token: ["API token"], tenant_id: ["Directory (tenant) ID"], client_id: ["Application (client) ID"], client_secret: ["Client secret"], account_id: ["Account ID"],
+  ip_set_name: ["IP set name"], ip_set_id: ["IP set ID"], scope: ["Scope", "REGIONAL or CLOUDFRONT"], collection_url: ["Collection address", "The TAXII 2.1 collection, such as https://host/api/collections/<id>."], username: ["User name", "If the server asks for one."], password: ["Password"],
 };
 const REFRESH = ["/integrations"];
 
@@ -24,8 +27,8 @@ export default function IntegrationsPage() {
   return (
     <>
       <PageHeader title="Integrations">Secrets are encrypted when you save them and are never shown again.</PageHeader>
-      <div className="mb-4"><Tabs label="Integrations" value={tab} onChange={(t) => f.set("tab", t === "services" ? "" : t)} tabs={[{ id: "services", label: "Services" }, { id: "agents", label: "Private network scanners" }]} /></div>
-      <div role="tabpanel" aria-label={tab}>{tab === "agents" ? <ScanAgents /> : <Services />}</div>
+      <div className="mb-4"><Tabs label="Integrations" value={tab} onChange={(t) => f.set("tab", t === "services" ? "" : t)} tabs={[{ id: "services", label: "Services" }, { id: "incoming", label: "Incoming alerts and lists" }, { id: "agents", label: "Private network scanners" }]} /></div>
+      <div role="tabpanel" aria-label={tab}>{tab === "agents" ? <ScanAgents /> : tab === "incoming" ? <Incoming /> : <Services />}</div>
     </>
   );
 }
@@ -46,7 +49,7 @@ function Services() {
     <div className="space-y-6">
       <Loaded query={list}>{(rows) => rows.length ? <ul className="grid gap-4 lg:grid-cols-2">{rows.map((i) => <li key={i.id} className="card flex flex-col p-4"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-semibold break-words">{i.display_name}</h2><StatusBadge status={i.status} /></div><p className="mt-0.5 text-xs text-muted">{i.provider_label}</p>
         <div className="my-4 flex-1"><Facts items={[...Object.entries(i.config).filter(([, v]) => typeof v !== "object" || Array.isArray(v)).map(([k, v]) => [FIELD[k]?.[0] ?? words(k), <span key={k} className="break-all">{String(v)}</span>] as [string, ReactNode]), ...Object.entries(i.credentials).map(([k, v]) => [FIELD[k]?.[0] ?? words(k), <code key={k} className="mono">{v}</code>] as [string, ReactNode]), ["Last check", i.last_health_check_at ? ago(i.last_health_check_at) : "Not yet"], ["Problem", i.last_error ? <span key="e" className="text-[#fda4af]">{i.last_error}</span> : undefined]]} /></div>
-        {i.provider_name === "aws" && <p className="mb-3 text-xs text-muted">Put the External ID in the trust policy of your role, so nobody else can use it.</p>}{write && <div className="flex flex-wrap gap-2"><Button busy={test.isPending && test.variables === i.id} onClick={() => test.mutate(i.id)}>Test</Button>{i.provider_name === "aws" && <Button busy={sync.isPending} onClick={() => sync.mutate(i.id)}>Fetch now</Button>}<Button onClick={() => setEdit(i)}>Edit</Button><Button tone="ghost" onClick={() => toggle.mutate(i)}>{i.status === "disabled" ? "Turn on" : "Turn off"}</Button><ConfirmButton trigger="ghost" title={`Remove ${i.display_name}?`} label="Remove" confirm="Remove" onConfirm={() => drop.mutate(i.id)}>Its secrets are erased at once. Alerts stop going there.</ConfirmButton></div>}
+        {["aws", "aws_waf"].includes(i.provider_name) && <p className="mb-3 text-xs text-muted">Put the External ID in the trust policy of your role, so nobody else can use it.</p>}{write && <div className="flex flex-wrap gap-2"><Button busy={test.isPending && test.variables === i.id} onClick={() => test.mutate(i.id)}>Test</Button>{i.provider_name === "aws" && <Button busy={sync.isPending} onClick={() => sync.mutate(i.id)}>Fetch now</Button>}<Button onClick={() => setEdit(i)}>Edit</Button><Button tone="ghost" onClick={() => toggle.mutate(i)}>{i.status === "disabled" ? "Turn on" : "Turn off"}</Button><ConfirmButton trigger="ghost" title={`Remove ${i.display_name}?`} label="Remove" confirm="Remove" onConfirm={() => drop.mutate(i.id)}>Its secrets are erased at once. Alerts stop going there.</ConfirmButton></div>}
       </li>)}</ul> : <div className="card"><EmptyState icon={Plug} title="Nothing connected yet">{write ? "Pick a service below." : "Ask an organisation admin to connect one."}</EmptyState></div>}</Loaded>
       {write && <Card title="Connect a service"><Loaded query={catalog}>{(c) => <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{c.map((p) => <li key={p.provider_name} className="flex flex-col items-start rounded-control border border-line p-3"><strong>{p.label}</strong><p className="mt-1 mb-3 flex-1 text-muted">{p.purpose}</p><Button onClick={() => setAdd(p)} aria-label={`Connect ${p.label}`}>Connect</Button></li>)}</ul>}</Loaded></Card>}
       {add && <IntegrationForm provider={add} onClose={() => setAdd(null)} onSecret={setSecret} />}
@@ -70,7 +73,7 @@ function IntegrationForm({ provider: p, current, onClose, onSecret }: { provider
     <Dialog title={current ? `Edit ${current.display_name}` : `Connect ${p.label}`} onClose={onClose}><form className="space-y-4" onSubmit={(e) => { e.preventDefault(); act.mutate(undefined); }}>
       <p className="text-muted">{p.purpose}</p><Input label="Name" required minLength={2} value={name} onChange={(e) => setName(e.target.value)} />
       {p.config_fields.map((k) => <Input key={k} label={FIELD[k]?.[0] ?? words(k)} required hint={k === "services" ? "securityhub, guardduty, or both" : FIELD[k]?.[1]} value={config[k]} onChange={(e) => setConfig({ ...config, [k]: e.target.value })} error={act.error?.field(`config.${k}`) ?? act.error?.field(k)} />)}
-      {p.credential_fields.map((k) => <Input key={k} label={FIELD[k]?.[0] ?? words(k)} type={k === "webhook_url" ? "url" : "password"} autoComplete="off" required={!current && k !== "signing_secret"} placeholder={current?.credentials[k]} hint={current ? "Leave empty to keep the saved one." : FIELD[k]?.[1]} value={creds[k] ?? ""} onChange={(e) => setCreds({ ...creds, [k]: e.target.value })} error={act.error?.field(`credentials.${k}`) ?? act.error?.field(k)} />)}
+      {p.credential_fields.map((k) => <Input key={k} label={FIELD[k]?.[0] ?? words(k)} type={k === "webhook_url" ? "url" : "password"} autoComplete="off" required={!current && !p.optional_fields.includes(k)} placeholder={current?.credentials[k]} hint={current ? "Leave empty to keep the saved one." : FIELD[k]?.[1]} value={creds[k] ?? ""} onChange={(e) => setCreds({ ...creds, [k]: e.target.value })} error={act.error?.field(`credentials.${k}`) ?? act.error?.field(k)} />)}
       <FormError error={act.error} /><Button type="submit" tone="primary" busy={act.isPending}>{current ? "Save" : "Connect"}</Button>
     </form></Dialog>
   );

@@ -11,15 +11,20 @@ from pydantic import Field
 from sqlalchemy import select
 
 from app.core.audit import audit
-from app.core.context import envelope, utcnow
-from app.core.deps import Allow, TenantDb, invalidate_policy
+from app.core.context import current_correlation_id, envelope, utcnow
+from app.core.deps import Allow, TenantDb, check_fresh_mfa, invalidate_policy
+from app.core.event_bus import PAYMENTS, get_bus
 from app.core.exceptions import ApiError, invalid, not_found
+from app.core.privacy_filter import find_violation, reject
 from app.core.rate_limit import enforce
 from app.core.security import decrypt_secret, encrypt_secret
 from app.core.ssrf_guard import SsrfBlocked, check_url
 from app.db.models import Integration
 from app.modules.auth.schemas import Strict
+from app.modules.integrations.external import SOURCES, normalise
 from app.modules.notifications.delivery import post_webhook, webhook_body
+from app.modules.soar.adapters import ADAPTERS
+from app.modules.soar.adapters import check as check_adapter
 
 router = APIRouter(prefix="/api/v1/integrations", tags=["integrations"])
 
@@ -32,7 +37,22 @@ CATALOG: dict[str, tuple[str, str, tuple[str, ...], tuple[str, ...], str]] = {
     "webhook": ("webhook", "Signed webhook", ("signing_secret",), ("webhook_url",), "Post signed JSON to your own system."),
     "soar_webhook": ("soar", "Containment webhook", ("signing_secret",), ("webhook_url",), "Receive approved containment actions."),
     "hibp": ("threat_feed", "Have I Been Pwned", ("api_key",), (), "Breach metadata for your verified domains. Needs a paid key."),
+    "okta": ("soar", "Okta", ("api_token",), ("org_url",), "End sessions, suspend people and reset passwords after two people agree."),
+    "entra": ("soar", "Microsoft Entra ID", ("client_secret",), ("tenant_id", "client_id"), "End sessions and disable accounts after two people agree."),
+    "cloudflare": ("soar", "Cloudflare", ("api_token",), ("account_id",), "Block an address at the edge after two people agree."),
+    "aws_waf": ("soar", "AWS WAF", (), ("role_arn", "region", "ip_set_name", "ip_set_id", "scope"), "Add an address to your WAF block list after two people agree."),
+    "taxii": ("threat_feed", "TAXII 2.1 feed", ("username", "password", "api_key"), ("collection_url",), "Indicators from CERT-In, MISP or another TAXII server, for your organisation only."),
     "aws": ("cloud", "AWS Security Hub and GuardDuty", (), ("role_arn", "region", "services"), "Read-only findings through a role in your account."),
+}  # fmt: skip
+OPTIONAL = {"signing_secret", "username", "password", "api_key:taxii"}
+FORMATS = {  # provider settings that end up in an address we call
+    ("okta", "org_url"): (r"https://[a-z0-9][a-z0-9-]{0,62}\.(okta|oktapreview|okta-emea)\.com/?", "Enter your Okta address, such as https://yourbank.okta.com."),
+    ("entra", "tenant_id"): (r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "Enter the directory (tenant) ID."),
+    ("entra", "client_id"): (r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "Enter the application (client) ID."),
+    ("cloudflare", "account_id"): (r"[0-9a-f]{32}", "Enter the 32-character account ID."),
+    ("aws_waf", "ip_set_name"): (r"[\w-]{1,128}", "Enter the name of the IP set."),
+    ("aws_waf", "ip_set_id"): (r"[0-9a-f-]{36}", "Enter the ID of the IP set."),
+    ("aws_waf", "scope"): (r"REGIONAL|CLOUDFRONT", "Enter REGIONAL or CLOUDFRONT."),
 }  # fmt: skip
 ROLE_ARN = re.compile(r"^arn:aws(-[a-z]+)*:iam::\d{12}:role/[\w+=,.@/-]{1,512}$")
 
@@ -66,18 +86,21 @@ async def _check(provider: str, config: dict[str, Any], credentials: dict[str, s
             raise invalid(f"{key} is not a valid credential for this provider.", field=f"credentials.{key}")
     if extra := set(config) - set(plain):
         raise invalid(f"Unknown setting: {sorted(extra)[0]}.", field="config")
-    url = credentials.get("webhook_url") or config.get("webhook_url")
+    for (name, key), (pattern, words) in FORMATS.items():
+        if name == provider and key in config and not re.fullmatch(pattern, str(config[key])):
+            raise invalid(words, field=f"config.{key}")
+    url = credentials.get("webhook_url") or config.get("webhook_url") or config.get("collection_url")
     if url is not None:
         try:
             await check_url(str(url))
         except SsrfBlocked as exc:
-            raise ApiError(422, "SSRF_TARGET_BLOCKED", "Use an https address on the public internet.", [{"field": "webhook_url", "issue": str(exc)[:120]}]) from exc  # fmt: skip
-    if provider == "aws":
+            raise ApiError(422, "SSRF_TARGET_BLOCKED", "Use an https address on the public internet.", [{"field": "collection_url" if "collection_url" in config else "webhook_url", "issue": str(exc)[:120]}]) from exc  # fmt: skip
+    if provider in ("aws", "aws_waf"):
         if not ROLE_ARN.match(str(config.get("role_arn", ""))):
             raise invalid("Enter the full ARN of the read-only role.", field="config.role_arn")
         if not re.fullmatch(r"[a-z]{2}(-[a-z]+)+-\d", str(config.get("region", ""))):
             raise invalid("Enter an AWS region such as ap-south-1.", field="config.region")
-        if not config.get("services") or not set(config["services"]) <= {"securityhub", "guardduty"}:
+        if provider == "aws" and not config.get("services") or provider == "aws" and not set(config["services"]) <= {"securityhub", "guardduty"}:
             raise invalid("Choose Security Hub, GuardDuty or both.", field="config.services")
 
 
@@ -99,7 +122,7 @@ async def load(db: Any, integration_id: uuid.UUID) -> Integration:
 
 @router.get("/catalog")
 async def catalog(_: Allow("integrations:read")):
-    return envelope([{"provider_name": k, "kind": v[0], "label": v[1], "credential_fields": v[2], "config_fields": v[3], "purpose": v[4]} for k, v in CATALOG.items()])  # fmt: skip
+    return envelope([{"provider_name": k, "kind": v[0], "label": v[1], "credential_fields": v[2], "optional_fields": [f for f in v[2] if f in OPTIONAL or f"{f}:{k}" in OPTIONAL], "config_fields": v[3], "purpose": v[4]} for k, v in CATALOG.items()])  # fmt: skip
 
 
 @router.get("")
@@ -115,14 +138,16 @@ async def create(body: IntegrationIn, p: Allow("integrations:write"), db: Tenant
         raise invalid("Unknown provider.", field="provider_name")
     kind, _, secret_fields, plain, _ = CATALOG[body.provider_name]
     await _check(body.provider_name, body.config, body.credentials)
-    missing = [f for f in (*secret_fields, *plain) if f not in body.credentials and f not in body.config and not (f == "signing_secret")]  # fmt: skip
+    if kind == "soar" and body.provider_name != "soar_webhook":
+        check_fresh_mfa(p)  # from now on this system can lock people out
+    missing = [f for f in (*secret_fields, *plain) if f not in body.credentials and f not in body.config and f not in OPTIONAL and f"{f}:{body.provider_name}" not in OPTIONAL]  # fmt: skip
     if missing:
         raise invalid(f"{missing[0]} is required.", field=missing[0])
     credentials, shown = dict(body.credentials), {}
     if "signing_secret" in secret_fields and "signing_secret" not in credentials:
         credentials["signing_secret"] = shown["signing_secret"] = "whsec_" + secrets.token_urlsafe(32)
     config = {**body.config, "sync_interval_minutes": body.sync_interval_minutes}
-    if body.provider_name == "aws":
+    if body.provider_name in ("aws", "aws_waf"):
         config["external_id"] = f"cs-{uuid.uuid4()}"  # chosen by us, so another tenant cannot reuse this role
     row = Integration(id=uuid.uuid4(), organization_id=p.org_id, kind=kind, provider_name=body.provider_name, display_name=body.display_name, config_json=config, status="active")  # fmt: skip
     _store(row, credentials)
@@ -173,6 +198,13 @@ async def test(integration_id: uuid.UUID, p: Allow("integrations:write"), db: Te
             await asyncio.wait_for(asyncio.to_thread(session_for, row.config_json["role_arn"], row.config_json["external_id"], row.config_json["region"]), 10)  # fmt: skip
         except Exception as exc:
             error = f"AWS refused the role: {type(exc).__name__}"
+    elif row.provider_name in ADAPTERS:
+        error = await check_adapter(row)
+    elif row.provider_name == "taxii":
+        from app.modules.intelligence_hub.stix import pull
+
+        error = (await pull(p.org_id, row.id))["error"]
+        await db.refresh(row)
     elif row.provider_name == "hibp":
         key = json.loads(decrypt_secret(row.encrypted_credentials, f"integrations:{row.id}"))["api_key"]
         try:
@@ -204,3 +236,29 @@ async def sync_now(integration_id: uuid.UUID, p: Allow("integrations:write"), db
     from app.modules.integrations.aws import sync
 
     return envelope({"findings": await sync(p.org_id, row.id)})
+
+
+# --- alerts from other tools ----------------------------------------------------------------------------------------
+class ExternalIn(Strict):
+    source: str = Field(max_length=32)
+    events: list[dict[str, Any]] = Field(min_length=1, max_length=500)
+
+
+@router.get("/external-sources")
+async def external_sources(_: Allow("integrations:read")):
+    return envelope([{"source": k, "label": v[0]} for k, v in SOURCES.items()])
+
+
+@router.post("/waf-edr-cloud/ingest", status_code=202)
+async def ingest_external(body: ExternalIn, p: Allow("integrations:ingest"), response: Response):
+    """Takes the records as the other tool writes them. Only the few fields in the adapter are read, and nothing else is kept."""
+    if body.source not in SOURCES:
+        raise invalid(f"Unknown source. Use one of: {', '.join(SOURCES)}.", field="source")
+    await enforce(f"external:{p.org_id}", 500, 60, response)
+    items = normalise(body.source, body.events)
+    if found := find_violation(items):
+        raise reject(found[1], found[0], "PII_PCI_DATA_PROHIBITED")
+    now, correlation = utcnow().isoformat(), current_correlation_id()
+    if items:
+        await get_bus().publish(PAYMENTS, [{"org_id": str(p.org_id), "received_at": now, "correlation_id": correlation, "kind": "external", "source": body.source, "event": i} for i in items], str(p.org_id))  # fmt: skip
+    return envelope({"accepted_count": len(body.events), "relevant_count": len(items), "status": "queued"})

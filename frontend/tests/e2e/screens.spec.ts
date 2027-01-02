@@ -3,8 +3,8 @@ import { expect, test } from "@playwright/test";
 import { demo, signIn, watch } from "./helpers";
 
 const PAGES = [
-  "/dashboard", "/live", "/bankshield", "/bankshield?tab=approvals", "/leakwatch", "/api-guardian", "/fraudsense", "/fraudsense?tab=payments", "/fraudsense?tab=blocked", "/vendors", "/auditor", "/intelligence", "/intelligence?tab=alerts", "/intelligence?tab=rules", "/incidents", "/incidents?tab=board", "/incidents?tab=tasks",
-  "/assets", "/assets?view=tree", "/reports", "/notifications", "/integrations", "/integrations?tab=agents", "/users", "/users?tab=roles", "/settings", "/settings?tab=security", "/settings?tab=payments", "/settings?tab=sso", "/settings?tab=keys", "/audit-log", "/account",
+  "/dashboard", "/live", "/bankshield", "/bankshield?tab=approvals", "/leakwatch", "/api-guardian", "/fraudsense", "/fraudsense?tab=payments", "/fraudsense?tab=blocked", "/fraudsense?tab=rings", "/api-guardian?tab=shadow", "/vendors", "/auditor", "/intelligence", "/intelligence?tab=alerts", "/intelligence?tab=rules", "/incidents", "/incidents?tab=board", "/incidents?tab=tasks",
+  "/assets", "/assets?view=tree", "/reports", "/notifications", "/integrations", "/integrations?tab=agents", "/integrations?tab=incoming", "/users", "/users?tab=roles", "/settings", "/settings?tab=security", "/settings?tab=payments", "/settings?tab=sso", "/settings?tab=keys", "/audit-log", "/account",
 ];
 const SIZES = [{ name: "desktop", width: 1440, height: 1000 }, { name: "tablet", width: 820, height: 1180 }, { name: "phone", width: 390, height: 844 }];
 

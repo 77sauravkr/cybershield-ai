@@ -57,6 +57,18 @@ Also fixed: a caller could forge the client certificate header behind the bundle
 
 The rules' thresholds are sensible starting points, not measured on a real bank's data.
 
+## Fusion (TASK-077 to TASK-082)
+
+| Part | Status | Proof |
+|---|---|---|
+| Mule rings: circles and chains of 2 to 3 steps, shared devices, review, signed export | Done | test_fusion: circles, devices, ring to export |
+| APIs missing from the inventory, retired APIs, id walking on live traffic | Done | test_fusion: shadow APIs |
+| Alerts from ten other tools, CORR-013 | Built and tested with sample records | test_fusion: adapters. No live vendor account was used |
+| Imitated domains, new certificate issuers | Done | test_fusion: certificate log |
+| STIX files and TAXII 2.1 feeds | Built and tested with a stand-in server | test_fusion: feeds |
+| Okta, Entra ID, Cloudflare and AWS WAF containment | Built and tested with stand-ins | test_fusion: containment. Try each with a test account first |
+| Screens | Done | fusion.test; axe on every screen |
+
 ## Requirements and proof
 
 Backend tests are in `backend/tests`, browser tests (`.spec`) in `frontend/tests/e2e`. Commands and measurements: [testing](testing.md).
