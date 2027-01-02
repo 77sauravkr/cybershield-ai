@@ -11,6 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.context import meta
 from app.core.redis import is_outage
+from app.core.security import KeyUnavailable
 
 log = logging.getLogger("cybershield.api")
 
@@ -67,6 +68,10 @@ def install_handlers(app: FastAPI) -> None:
             {"field": ".".join(str(p) for p in e["loc"] if p != "body"), "issue": e["msg"]} for e in exc.errors()
         ]
         return JSONResponse(error_body("VALIDATION_ERROR", "Some fields are not valid.", details[:50]), 422)
+
+    @app.exception_handler(KeyUnavailable)
+    async def _no_key(_: Request, __: KeyUnavailable) -> JSONResponse:
+        return JSONResponse(error_body("ENCRYPTION_KEY_UNAVAILABLE", "The encryption key of this organisation cannot be used. If you switched it off in AWS, switch it on again.", []), 409)
 
     @app.exception_handler(StarletteHTTPException)
     async def _http(_: Request, exc: StarletteHTTPException) -> JSONResponse:

@@ -24,6 +24,7 @@ from app.ml.feature_extractor import fraud_features
 from app.ml.registry import ready
 from app.ml.rules_hybrid import context_score, hybrid_score
 from app.modules.auth.schemas import Strict
+from app.modules.bankshield.client_signals import rules as device_rules
 from app.modules.fraudsense import state
 from app.modules.fraudsense.rules import evaluate_rules
 from app.modules.fraudsense.service import extra_rules
@@ -111,6 +112,10 @@ async def decide(org: uuid.UUID, policy: PaymentPolicy, tx: dict[str, Any], vend
         if age < policy.cooldown_hours and large(tx, policy.step_up_amount):
             hold = tx["currency"] == "INR" and amount >= policy.hold_amount
             reasons.append(_reason("PAY_NEW_BENEFICIARY", f"Large transfer to a beneficiary that is less than {policy.cooldown_hours} hours old", "HOLD_FOR_REVIEW" if hold else "STEP_UP_MFA"))  # fmt: skip
+    device = known.steered or next((h.reason for h in sorted(device_rules(tx.get("client_signals") or {}, None), key=lambda h: -h.score) if h.floor), None)
+    if device:  # a second step does not help here: the caller on the phone asks the customer for the code
+        fresh = any(r["code"] == "PAY_NEW_BENEFICIARY" for r in reasons) or beneficiary and not known.first_paid
+        reasons.append(_reason("PAY_DEVICE_STEERED", device, "HOLD_FOR_REVIEW" if fresh or large(tx, policy.step_up_amount) else "STEP_UP_MFA"))  # fmt: skip
     hourly = int(features["tx_velocity_1h"])
     if hourly > policy.max_transfers_per_hour:
         reasons.append(_reason("PAY_VELOCITY", f"{hourly} transfers from this account within one hour", "HOLD_FOR_REVIEW" if hourly > 2 * policy.max_transfers_per_hour else "STEP_UP_MFA"))  # fmt: skip
@@ -173,7 +178,7 @@ async def _remember(org: uuid.UUID, tx: dict[str, Any], answer: dict[str, Any], 
     """Before the answer leaves, so that the next payment of a burst already sees this one. Three short Redis calls."""
     saved = {**{k: answer[k] for k in ("decision", "risk_score", "reasons", "degraded", "evaluation_id", "resolution")}, "print": _print(tx)}  # fmt: skip
     await get_redis().set(_key(org, tx["external_tx_ref"]), json.dumps(saved), ex=KEEP)
-    event = {k: v for k, v in tx.items() if k != "at"} | answer | {"decided_at": utcnow().isoformat(), "vendor_id": vendor["id"] if vendor else None}  # fmt: skip
+    event = {k: v for k, v in tx.items() if k not in ("at", "client_signals")} | answer | {"decided_at": utcnow().isoformat(), "vendor_id": vendor["id"] if vendor else None}  # fmt: skip
     await get_bus().publish(PAYMENTS, [{"org_id": str(org), "received_at": utcnow().isoformat(), "correlation_id": current_correlation_id(), "kind": "decision", "event": event}], str(org))  # fmt: skip
     if answer["decision"] != "HOLD_FOR_REVIEW":  # held money has not moved, so it must not shape the account's baseline
         await state.remember(org, [{"account": tx["account_pseudonym"], "beneficiary": tx["beneficiary_pseudonym"], "amount": tx["amount"], "channel": tx["channel"], "ref": tx["external_tx_ref"], "at": tx["at"]}])  # fmt: skip

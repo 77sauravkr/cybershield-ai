@@ -69,6 +69,23 @@ The rules' thresholds are sensible starting points, not measured on a real bank'
 | Okta, Entra ID, Cloudflare and AWS WAF containment | Built and tested with stand-ins | test_fusion: containment. Try each with a test account first |
 | Screens | Done | fusion.test; axe on every screen |
 
+## Scam signals, decoys and drills (TASK-083 to TASK-086)
+
+| Part | Status | Proof |
+|---|---|---|
+| Signals from the customer's device: remote access, overlay, pasted account number, typing rhythm | Done, as far as the bank sends them | test_lab: device rules, steered session; client-signals.test. A web page cannot see remote access tools; the bank's app must tell us |
+| Decoy keys and addresses that open a P1 case | Done | test_lab: decoys |
+| 30 known attacks played against our own rules | Done | test_lab: every attack is noticed, nothing is left behind, a switched-off rule is reported as missed |
+| Draft for CERT-In and RBI | Draft only | test_lab: draft. **The layout is ours.** Somebody must compare it with the current official form |
+| A customer's own AWS key | Built and tested with a stand-in for KMS | test_lab: own key. Not tried on AWS |
+| Content policy without inline styles, and integrity hashes | Done | Every browser test runs with the real policy |
+| OpenSearch only with TLS and a login | Done | test_lab: production settings refused |
+| Screens | Done | resilience.test; axe on every screen |
+
+The attack simulation tests this platform's alarms with made-up data. It says nothing about the bank's own systems and is not an RBI certificate.
+
+**Not started, because they need other people:** TASK-087 (outside penetration test) and TASK-088 (ISO 27001 and SOC 2).
+
 ## Requirements and proof
 
 Backend tests are in `backend/tests`, browser tests (`.spec`) in `frontend/tests/e2e`. Commands and measurements: [testing](testing.md).

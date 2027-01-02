@@ -25,6 +25,17 @@ Signed-in people notice nothing: the browser swaps its short access token by its
 
 Leaked sign-in key (`jwt`): do steps 1 to 3 without waiting for a quiet hour. Tokens signed with the old key stop working when the last old task has stopped.
 
+## When a customer uses their own key
+
+Owners can set an AWS KMS key under Org Settings, Security. It protects their connector passwords and signing secrets. Two permissions are needed: the customer's key policy must allow our
+task role `kms:GenerateDataKey` and `kms:Decrypt`, and our task role must be allowed to use that key ARN. Terraform does not add the second one yet; add it for each such customer.
+
+- **The customer switched the key off:** requests answer `409 ENCRYPTION_KEY_UNAVAILABLE`, and their connectors stop. That is intended. Nothing is lost; it works again when the key is on.
+- **The customer wants to leave their key:** the owner empties the field while the key is still on. A deleted key cannot be undone, and its secrets must be entered again.
+- `rewrap-secrets` leaves these secrets on the customer's key.
+
+Tested with a stand-in for KMS, not on AWS.
+
 ## Move stored secrets to a new master key
 
 Authenticator secrets, connector passwords, single sign-on secrets and signing secrets are each encrypted with their own data key, and that data key is wrapped by the master key.

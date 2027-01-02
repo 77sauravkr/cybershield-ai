@@ -17,8 +17,9 @@ from app.core.event_bus import PAYMENTS, get_bus
 from app.core.exceptions import ApiError, invalid, not_found
 from app.core.privacy_filter import find_violation, reject
 from app.core.rate_limit import enforce
-from app.core.security import decrypt_secret, encrypt_secret
+from app.core.security import KeyUnavailable, decrypt_secret
 from app.core.ssrf_guard import SsrfBlocked, check_url
+from app.core.tenant_keys import seal
 from app.db.models import Integration
 from app.modules.auth.schemas import Strict
 from app.modules.integrations.external import SOURCES, normalise
@@ -104,12 +105,12 @@ async def _check(provider: str, config: dict[str, Any], credentials: dict[str, s
             raise invalid("Choose Security Hub, GuardDuty or both.", field="config.services")
 
 
-def _store(row: Integration, credentials: dict[str, str]) -> None:
+async def _store(db: Any, row: Integration, credentials: dict[str, str]) -> None:
     if not credentials:
         return
     current = json.loads(decrypt_secret(row.encrypted_credentials, f"integrations:{row.id}")) if row.encrypted_credentials else {}  # fmt: skip
     merged = {**current, **credentials}
-    row.encrypted_credentials = encrypt_secret(json.dumps(merged), f"integrations:{row.id}")
+    row.encrypted_credentials = await seal(db, row.organization_id, json.dumps(merged), f"integrations:{row.id}")
     row.config_json = {**row.config_json, "masked": {k: f"****{v[-4:]}" for k, v in merged.items()}}
 
 
@@ -150,7 +151,7 @@ async def create(body: IntegrationIn, p: Allow("integrations:write"), db: Tenant
     if body.provider_name in ("aws", "aws_waf"):
         config["external_id"] = f"cs-{uuid.uuid4()}"  # chosen by us, so another tenant cannot reuse this role
     row = Integration(id=uuid.uuid4(), organization_id=p.org_id, kind=kind, provider_name=body.provider_name, display_name=body.display_name, config_json=config, status="active")  # fmt: skip
-    _store(row, credentials)
+    await _store(db, row, credentials)
     db.add(row)
     await db.flush()
     await audit(db, "integration.created", "integration", row.id, **p.actor, details={"provider": row.provider_name, "fields": sorted(credentials)})  # fmt: skip
@@ -164,7 +165,7 @@ async def patch(integration_id: uuid.UUID, body: IntegrationPatch, p: Allow("int
         plain = {k: v for k, v in row.config_json.items() if k in CATALOG[row.provider_name][3]} | (body.config or {})
         await _check(row.provider_name, plain, body.credentials or {})
         row.config_json = {**row.config_json, **(body.config or {})}
-        _store(row, body.credentials or {})
+        await _store(db, row, body.credentials or {})
     if body.sync_interval_minutes:
         row.config_json = {**row.config_json, "sync_interval_minutes": body.sync_interval_minutes}
     row.display_name = body.display_name or row.display_name
@@ -218,6 +219,8 @@ async def test(integration_id: uuid.UUID, p: Allow("integrations:write"), db: Te
         try:
             status = await post_webhook(row, webhook_body(row.provider_name, item))
             error = f"The address answered HTTP {status}" if status >= 300 else None
+        except KeyUnavailable:
+            error = "Your encryption key cannot be used right now."
         except SsrfBlocked:
             error = "The address points to a private network and was blocked."
         except (httpx.HTTPError, httpcore.NetworkError, httpcore.TimeoutException, OSError) as exc:

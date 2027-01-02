@@ -41,7 +41,7 @@ async def _reports_codes(db: AsyncSession, org: uuid.UUID, at: datetime) -> bool
     known = await get_redis().get(key)
     if known is None:
         w = WorkflowAuditEvent
-        known = "1" if (await db.execute(select(w.id).where(w.step_type == OTP_OK, w.occurred_at > at - timedelta(days=30)).limit(1))).first() else "0"
+        known = "1" if (await db.execute(select(w.id).where(w.step_type == OTP_OK, w.is_synthetic.is_(False), w.occurred_at > at - timedelta(days=30)).limit(1))).first() else "0"
         await get_redis().set(key, known, ex=300)
     return known == "1"
 
@@ -110,7 +110,7 @@ async def process_workflow(org_id: uuid.UUID, bodies: list[dict[str, Any]]) -> i
             if stored.first() is None:
                 continue
             handled += 1
-            if e["step_type"] == OTP_OK:
+            if e["step_type"] == OTP_OK and not e.get("is_synthetic"):  # made-up steps must not change what we expect of the bank
                 await get_redis().set(f"bs:mc:otp:{org_id}", "1", ex=300)
             hits = await evaluate(db, org_id, e)
             if not hits:

@@ -18,7 +18,8 @@ from app.core.deps import Allow, TenantDb
 from app.core.exceptions import ApiError, forbidden, not_found
 from app.core.rate_limit import enforce
 from app.core.request_signing import new_signing_secret, verify_signature
-from app.core.security import encrypt_secret, sha256_hex
+from app.core.security import sha256_hex
+from app.core.tenant_keys import seal
 from app.db.models import ApiEndpoint, Organization, ScanAgent, ScanJob
 from app.db.session import db_session
 from app.modules.api_guardian.service import save_results, scan_endpoints, take_tokens
@@ -96,7 +97,7 @@ async def register(body: AgentIn, p: Allow("org:update", "api_guardian:scan"), d
     row = ScanAgent(id=uuid.uuid4(), organization_id=p.org_id, name=body.name, key_prefix=raw[:12], key_hash=sha256_hex(raw), cert_fingerprint_sha256=body.cert_fingerprint_sha256, allowed_networks=body.allowed_networks, allowed_hosts=body.allowed_hosts, approved_by=p.user_id, scope_expires_at=utcnow() + timedelta(days=body.scope_days), status="active")  # fmt: skip
     signing = new_signing_secret() if body.require_signature else None
     if signing:
-        row.encrypted_signing_secret = encrypt_secret(signing, f"scan_agents:{row.id}")
+        row.encrypted_signing_secret = await seal(db, p.org_id, signing, f"scan_agents:{row.id}")
     db.add(row)
     await db.flush()
     await audit(db, "agent.scope.approved", "scan_agent", row.id, **p.actor, details={"networks": body.allowed_networks, "hosts": body.allowed_hosts, "days": body.scope_days})  # fmt: skip

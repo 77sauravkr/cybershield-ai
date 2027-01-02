@@ -98,6 +98,7 @@ export const router = createBrowserRouter([
             { path: "/incidents/:incidentId?", element: page(() => import("@/features/incidents/IncidentsPage")) },
             { path: "/vendors", element: page(() => import("@/features/vendors/VendorsPage")) },
             { path: "/assets", element: page(() => import("@/features/assets/AssetsPage")) },
+            { path: "/resilience", element: page(() => import("@/features/resilience/ResiliencePage")) },
             { path: "/reports", element: page(() => import("@/features/reports/ReportsPage")) },
             { path: "/notifications", element: page(() => import("@/features/notifications/NotificationsPage")) },
             { path: "/integrations", element: page(() => import("@/features/integrations/IntegrationsPage")) },

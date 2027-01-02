@@ -14,7 +14,7 @@ from sqlalchemy import select
 from app.core.config import get_settings
 from app.core.context import utcnow
 from app.core.redis import get_redis
-from app.core.security import decrypt_secret, hmac_signature
+from app.core.security import KeyUnavailable, decrypt_secret, hmac_signature
 from app.core.ssrf_guard import GuardedClient, SsrfBlocked
 from app.db.models import Incident, IncidentEvidence, Integration, Notification, Organization, ThreatAlert, User
 from app.db.session import db_session
@@ -118,7 +118,7 @@ async def deliver_webhooks(org_id: str, event_type: str, object_id: str, integra
             except SsrfBlocked as exc:
                 sink.status, sink.last_error = "failed", str(exc)
                 continue
-            except (httpx.HTTPError, httpcore.NetworkError, httpcore.TimeoutException, OSError) as exc:
+            except (KeyUnavailable, httpx.HTTPError, httpcore.NetworkError, httpcore.TimeoutException, OSError) as exc:
                 error = type(exc).__name__
             sink.last_health_check_at = utcnow()
             if error is None:

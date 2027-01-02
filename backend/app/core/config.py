@@ -109,6 +109,8 @@ class Settings(BaseSettings):
             problems.append("storage_backend must be s3")
         if self.email_backend != "smtp":
             problems.append("email_backend must be smtp")
+        if self.opensearch_enabled and not (self.opensearch_url.startswith("https://") and self.opensearch_username and self.opensearch_password):
+            problems.append("opensearch must use https and a login")
         if self.ssrf_test_allow_hosts:
             problems.append("ssrf_test_allow_hosts must be empty")
         if self.tasks_eager:

@@ -19,6 +19,7 @@ from app.core.privacy_filter import find_violation, for_reader, reject
 from app.core.rate_limit import enforce
 from app.db.models import RiskScore, SecurityEvent, SuppressionRule, ThreatAlert, WorkflowAuditEvent
 from app.modules.auth.schemas import Strict
+from app.modules.bankshield.client_signals import ClientSignals
 from app.modules.intelligence_hub.alerts import alert_view
 
 router = APIRouter(prefix="/api/v1/bankshield", tags=["bankshield"])
@@ -37,6 +38,7 @@ class AuthEventIn(Strict):
     occurred_at: datetime
     is_synthetic: bool = False
     attributes: dict[str, Any] = Field(default_factory=dict, max_length=40)
+    client_signals: ClientSignals | None = None
 
     @field_validator("occurred_at")
     @classmethod
@@ -70,8 +72,10 @@ async def ingest(request: Request, body: EventsIn, p: Allow("bankshield:ingest")
         if used > eps * 10:
             raise ApiError(429, "RATE_LIMITED", "Your plan's event rate was exceeded.", headers={"Retry-After": "10"})
     now, correlation = utcnow().isoformat(), current_correlation_id()
-    messages = [{"org_id": str(p.org_id), "received_at": now, "correlation_id": correlation, "event": e.model_dump(mode="json")} for e in body.events]  # fmt: skip
+    messages = [{"org_id": str(p.org_id), "received_at": now, "correlation_id": correlation, "event": e.model_dump(mode="json", exclude={"client_signals"})} for e in body.events]  # fmt: skip
     await get_bus().publish(EVENTS, messages, str(p.org_id))
+    if signals := [{"actor_ref": e.actor_ref, "signals": e.client_signals.model_dump(), "occurred_at": e.occurred_at.isoformat(), "is_synthetic": e.is_synthetic} for e in body.events if e.client_signals]:  # fmt: skip
+        await _publish_signals(p.org_id, signals)
     EVENTS_INGESTED.labels("bankshield").inc(len(messages))
     return envelope({"accepted_count": len(messages), "batch_id": f"bs-batch-{uuid.uuid4().hex[:12]}", "status": "queued_for_normalization"})  # fmt: skip
 
@@ -160,6 +164,32 @@ async def summary(p: Allow("bankshield:read"), db: TenantDb, window: Literal["24
         "flagged_ips": [dict(r._mapping) for r in ips], "risky_devices": [dict(r._mapping) for r in devices],
         "impossible_travel": [alert_view(a) for a in travel],
     })  # fmt: skip
+
+
+class ClientSignalIn(ClientSignals):
+    actor_ref: str = Field(min_length=1, max_length=128)
+    occurred_at: AwareDatetime
+    is_synthetic: bool = False
+
+
+class ClientSignalsIn(Strict):
+    events: list[ClientSignalIn] = Field(min_length=1, max_length=500)
+
+
+async def _publish_signals(org_id: Any, items: list[dict[str, Any]]) -> None:
+    now, correlation = utcnow().isoformat(), current_correlation_id()
+    await get_bus().publish(PAYMENTS, [{"org_id": str(org_id), "received_at": now, "correlation_id": correlation, "kind": "client", "event": i} for i in items], str(org_id))  # fmt: skip
+
+
+@router.post("/client-signals", status_code=202)
+async def client_signals(request: Request, body: ClientSignalsIn, p: Allow("bankshield:ingest"), response: Response):
+    """Signs from the customer's device. Your server sends them; an ingestion key does not belong in an app or a web page."""
+    if found := find_violation(await request.json()):
+        await audit_now("security.pii_rejected", "ingestion", None, **p.actor, details={"field": found[0], "kind": found[1]})  # fmt: skip
+        raise reject(found[1], found[0], "PROHIBITED_CREDENTIAL_FIELD")
+    await enforce(f"bs_client:{p.org_id}", 1000, 60, response)
+    await _publish_signals(p.org_id, [{"actor_ref": e.actor_ref, "signals": e.model_dump(exclude={"actor_ref", "occurred_at", "is_synthetic"}), "occurred_at": e.occurred_at.isoformat(), "is_synthetic": e.is_synthetic} for e in body.events])  # fmt: skip
+    return envelope({"accepted_count": len(body.events), "status": "queued"})
 
 
 # --- corporate approvals: who made a payment, who approved it, and with which second factor ---------------------------

@@ -6,6 +6,7 @@ import { FormError } from "@/features/auth/AuthCard";
 import { useApi, useFilters } from "@/hooks/useApi";
 import { useOrgId, usePermission } from "@/stores/session";
 import type { Organisation } from "@/types";
+import { EncryptionKey } from "./EncryptionKey";
 import { IngestionKeys } from "./IngestionKeys";
 import { PaymentPolicy } from "./PaymentPolicy";
 import { SsoConnections } from "./SsoConnections";
@@ -24,7 +25,7 @@ export default function SettingsPage() {
       <PageHeader title="Org Settings">{!manage && "You can look, but only an owner or admin can change these."}</PageHeader>
       <div className="mb-4"><Tabs<Tab> label="Settings" value={tab} onChange={(t) => f.set("tab", t === "general" ? "" : t)} tabs={[{ id: "general", label: "General" }, { id: "security", label: "Security" }, { id: "payments", label: "Payment checks" }, { id: "sso", label: "Single sign-on" }, ...(manage ? [{ id: "keys" as Tab, label: "Ingestion keys" }] : [])]} /></div>
       <div role="tabpanel" aria-label={words(tab)} className="max-w-4xl">
-        {tab === "sso" ? <SsoConnections /> : tab === "keys" && manage ? <IngestionKeys /> : <Loaded query={q}>{(o) => tab === "security" ? <Security key={o.id + JSON.stringify(o.settings)} o={o} manage={manage} /> : tab === "payments" ? <PaymentPolicy key={o.id + JSON.stringify(o.settings)} o={o} manage={manage} /> : <General key={JSON.stringify(o)} o={o} manage={manage} />}</Loaded>}
+        {tab === "sso" ? <SsoConnections /> : tab === "keys" && manage ? <IngestionKeys /> : <Loaded query={q}>{(o) => tab === "security" ? <div className="space-y-4"><Security key={o.id + JSON.stringify(o.settings)} o={o} manage={manage} />{manage && <EncryptionKey />}</div> : tab === "payments" ? <PaymentPolicy key={o.id + JSON.stringify(o.settings)} o={o} manage={manage} /> : <General key={JSON.stringify(o)} o={o} manage={manage} />}</Loaded>}
       </div>
     </>
   );

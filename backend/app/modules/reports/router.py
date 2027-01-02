@@ -21,8 +21,8 @@ from app.modules.reports.service import TEMPLATES
 from app.workers.dispatch import enqueue
 
 router = APIRouter(prefix="/api/v1/reports", tags=["reports"])
-ReportType = Literal["executive_posture", "bankshield_auth_threats", "leakwatch_exposure", "api_guardian_owasp", "dependency_patch_compliance", "incident_audit_readiness", "incident_closure"]  # fmt: skip
-NEEDS = {"bankshield_auth_threats": "bankshield:read", "leakwatch_exposure": "leakwatch:read", "api_guardian_owasp": "api_guardian:read", "dependency_patch_compliance": "auditor:read", "incident_audit_readiness": "incidents:read", "incident_closure": "incidents:read", "executive_posture": "intelligence:read"}  # fmt: skip
+ReportType = Literal["executive_posture", "bankshield_auth_threats", "leakwatch_exposure", "api_guardian_owasp", "dependency_patch_compliance", "incident_audit_readiness", "incident_closure", "certin_annex"]  # fmt: skip
+NEEDS = {"bankshield_auth_threats": "bankshield:read", "leakwatch_exposure": "leakwatch:read", "api_guardian_owasp": "api_guardian:read", "dependency_patch_compliance": "auditor:read", "incident_audit_readiness": "incidents:read", "incident_closure": "incidents:read", "certin_annex": "incidents:read", "attack_simulation": "reports:read", "executive_posture": "intelligence:read"}  # fmt: skip
 
 
 class ReportIn(Strict):
@@ -40,8 +40,8 @@ class ReportIn(Strict):
             raise ValueError("The end date is before the start date")
         if self.date_to - self.date_from > timedelta(days=365):
             raise ValueError("A report can cover 365 days at most")
-        if self.report_type == "incident_closure" and self.incident_id is None:
-            raise ValueError("Choose the case for a closure report")
+        if self.report_type in ("incident_closure", "certin_annex") and self.incident_id is None:
+            raise ValueError("Choose the case for this report")
         return self
 
 
@@ -75,6 +75,26 @@ async def create(body: ReportIn, p: Allow("reports:write"), db: TenantDb, respon
     db.add(job)
     await db.flush()
     await audit(db, "report.requested", "report", job.id, **p.actor, details={"type": body.report_type, "format": body.format, "include_synthetic": body.include_synthetic})  # fmt: skip
+    await db.commit()
+    await enqueue("render_report", org_id=str(p.org_id), report_id=str(job.id))
+    return envelope({"report_id": str(job.id), "status": "queued"})
+
+
+class SimulationIn(Strict):
+    format: Literal["pdf", "json", "csv"] = "pdf"
+
+
+@router.post("/rbi-stress-test", status_code=202)
+async def simulate_attacks(body: SimulationIn, p: Allow("reports:write"), db: TenantDb, response: Response):
+    """Plays 30 known attacks against our own rules, with made-up data that is removed again."""
+    check_fresh_mfa(p)
+    await enforce(f"simulation:{p.org_id}", 10, 3600, response)
+    today = utcnow().date().isoformat()
+    config = {"format": body.format, "date_from": today, "date_to": today, "include_synthetic": True, "masked": hides_identifiers(p)}
+    job = ScanJob(id=uuid.uuid4(), organization_id=p.org_id, engine="reports", job_type="attack_simulation", target_summary=TEMPLATES["attack_simulation"], authorized_by=p.user_id, config_json=config)  # fmt: skip
+    db.add(job)
+    await db.flush()
+    await audit(db, "report.simulation.started", "report", job.id, **p.actor)
     await db.commit()
     await enqueue("render_report", org_id=str(p.org_id), report_id=str(job.id))
     return envelope({"report_id": str(job.id), "status": "queued"})
@@ -117,10 +137,11 @@ async def drop_schedule(schedule_id: uuid.UUID, p: Allow("reports:write"), db: T
 @router.get("/{report_id}")
 async def status(report_id: uuid.UUID, p: Allow("reports:read"), db: TenantDb):
     job = await get_job(db, report_id, "reports")
-    return envelope({**view(job), "progress": job_view(job)["progress"]})
+    return envelope({**view(job), "progress": job_view(job)["progress"], "results": job.config_json.get("results")})
 
 
 @router.get("/{report_id}/export")
+@router.get("/{report_id}/csite-export", include_in_schema=False)
 async def export(report_id: uuid.UUID, p: Allow("reports:read"), db: TenantDb):
     job = await get_job(db, report_id, "reports")
     if NEEDS.get(job.job_type, "platform:admin") not in p.permissions:

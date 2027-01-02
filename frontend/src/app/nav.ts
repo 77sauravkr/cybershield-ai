@@ -1,4 +1,4 @@
-import { Activity, Bell, Boxes, Bug, Building2, FileText, Gauge, Handshake, KeyRound, Network, Plug, Radar, ScrollText, ServerCog, ShieldCheck, Siren, Users, Webhook, type LucideIcon } from "lucide-react";
+import { Activity, Bell, Boxes, Bug, Building2, FileText, Gauge, Handshake, KeyRound, Network, Plug, Radar, ScrollText, ServerCog, ShieldCheck, Siren, Target, Users, Webhook, type LucideIcon } from "lucide-react";
 
 export interface NavItem { path: string; label: string; icon: LucideIcon; permission?: string }
 
@@ -20,7 +20,7 @@ export const NAV: { group: string; items: NavItem[] }[] = [
   {
     group: "Governance",
     items: [
-      { path: "/reports", label: "Reports", icon: FileText, permission: "reports:read" }, { path: "/notifications", label: "Notifications", icon: Bell }, { path: "/integrations", label: "Integrations", icon: Plug, permission: "integrations:read" },
+      { path: "/resilience", label: "Decoys & Attack Tests", icon: Target, permission: "reports:read" }, { path: "/reports", label: "Reports", icon: FileText, permission: "reports:read" }, { path: "/notifications", label: "Notifications", icon: Bell }, { path: "/integrations", label: "Integrations", icon: Plug, permission: "integrations:read" },
       { path: "/users", label: "Users & RBAC", icon: Users, permission: "members:read" }, { path: "/settings", label: "Org Settings", icon: Building2, permission: "org:read" }, { path: "/audit-log", label: "Audit Log", icon: ScrollText, permission: "audit:read" },
     ],
   },

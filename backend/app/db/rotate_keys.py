@@ -6,12 +6,14 @@ harmless, because a second run skips what is done. Runs with the owner login, wh
 import uuid
 from typing import Any
 
-from sqlalchemy import LargeBinary, column, select, table, update
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy import LargeBinary, column, literal, select, table, update
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
 from app.core.audit import audit_now
 from app.core.config import get_settings
 from app.core.security import decrypt_secret, encrypt_secret, wrapped_with_current_key
+from app.db.models import Organization
+from app.db.session import db_session
 
 BATCH = 100
 # Table, encrypted column, and the name each value was bound to when it was written.
@@ -23,18 +25,20 @@ STORED = (
 )
 
 
-async def _table(engine: AsyncEngine, name: str, field: str, context: str, apply: bool) -> dict[str, Any]:
-    t = table(name, column("id"), column(field, LargeBinary))
+async def _table(engine: AsyncEngine, name: str, field: str, context: str, apply: bool, own_keys: dict[Any, str]) -> dict[str, Any]:
+    owned = name != "users"  # people belong to no single organisation, so their codes always use our key
+    t = table(name, column("id"), column(field, LargeBinary), *([column("organization_id")] if owned else []))
     value = t.c[field]
     found: dict[str, Any] = {"current": 0, "moved": 0, "old": 0, "unreadable": []}
     last = uuid.UUID(int=0)
     while True:
         async with engine.begin() as db:
-            stmt = select(t.c.id, value).where(value.is_not(None), t.c.id > last).order_by(t.c.id).limit(BATCH)
+            stmt = select(t.c.id, value, t.c.organization_id if owned else literal(None)).where(value.is_not(None), t.c.id > last).order_by(t.c.id).limit(BATCH)
             rows = (await db.execute(stmt.with_for_update() if apply else stmt)).all()
-            for row_id, blob in rows:
+            for row_id, blob, org in rows:
                 last = row_id
-                if wrapped_with_current_key(blob):
+                own = own_keys.get(org)
+                if wrapped_with_current_key(blob, own):
                     found["current"] += 1
                     continue
                 try:
@@ -43,7 +47,7 @@ async def _table(engine: AsyncEngine, name: str, field: str, context: str, apply
                     found["unreadable"].append(str(row_id))
                     continue
                 if apply:
-                    await db.execute(update(t).where(t.c.id == row_id).values({field: encrypt_secret(plain, f"{context}:{row_id}")}))  # fmt: skip
+                    await db.execute(update(t).where(t.c.id == row_id).values({field: encrypt_secret(plain, f"{context}:{row_id}", own)}))  # fmt: skip
                     found["moved"] += 1
                 else:
                     found["old"] += 1
@@ -51,10 +55,32 @@ async def _table(engine: AsyncEngine, name: str, field: str, context: str, apply
             return found
 
 
+async def _own_keys() -> dict[Any, str]:
+    """Organisations with their own key stay on it: this run is about ours."""
+    async with db_session(platform=True) as db:
+        rows = await db.execute(select(Organization.id, Organization.encryption_key_arn).where(Organization.encryption_key_arn.is_not(None)))
+        return dict(rows.tuples().all())
+
+
+async def move_organisation(db: AsyncSession, org: uuid.UUID, key: str | None) -> int:
+    """Inside the caller's transaction, so a refused key leaves everything as it was."""
+    moved = 0
+    for name, field, context in STORED[1:]:
+        t = table(name, column("id"), column(field, LargeBinary), column("organization_id"))
+        rows = (await db.execute(select(t.c.id, t.c[field]).where(t.c.organization_id == org, t.c[field].is_not(None)).with_for_update())).all()
+        for row_id, blob in rows:
+            if not wrapped_with_current_key(blob, key):
+                sealed = encrypt_secret(decrypt_secret(blob, f"{context}:{row_id}"), f"{context}:{row_id}", key)
+                await db.execute(update(t).where(t.c.id == row_id).values({field: sealed}))
+                moved += 1
+    return moved
+
+
 async def rewrap(apply: bool) -> dict[str, Any]:
     engine = create_async_engine(get_settings().database_migration_url)
     try:
-        tables = {f"{name}.{field}": await _table(engine, name, field, context, apply) for name, field, context in STORED}  # fmt: skip
+        own_keys = await _own_keys()
+        tables = {f"{name}.{field}": await _table(engine, name, field, context, apply, own_keys) for name, field, context in STORED}  # fmt: skip
     finally:
         await engine.dispose()
     # `valid` decides the exit code: after this run, does anything still need the old key?

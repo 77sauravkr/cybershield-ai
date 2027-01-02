@@ -40,6 +40,7 @@ async def store_decisions(org_id: uuid.UUID, bodies: list[dict[str, Any]]) -> No
 
 async def process_payments(org_id: uuid.UUID, bodies: list[dict[str, Any]]) -> int:
     from app.modules.api_guardian.runtime import process_runtime
+    from app.modules.bankshield.client_signals import process_client_signals
     from app.modules.bankshield.workflow import process_workflow
     from app.modules.integrations.external import process_external
     from app.modules.vendors.service import on_signal
@@ -53,6 +54,8 @@ async def process_payments(org_id: uuid.UUID, bodies: list[dict[str, Any]]) -> i
         await store_decisions(org_id, kinds["decision"])
     if kinds["runtime"]:
         await process_runtime(org_id, kinds["runtime"])
+    if kinds["client"]:
+        await process_client_signals(org_id, kinds["client"])
     if kinds["external"]:
         await process_external(org_id, kinds["external"])
     for body in kinds["vendor_signal"]:

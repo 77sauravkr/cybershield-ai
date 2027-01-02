@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import audit
 from app.core.context import utcnow
+from app.core.redis import get_redis
 from app.db.models import Asset, Domain, Incident, IncidentEvidence, ThreatAlert, Vulnerability
 from app.db.session import db_session
 from app.modules.intelligence_hub.catalog import RULES, SYNERGY, THRESHOLD, CorrelationRule
@@ -151,6 +152,8 @@ def _confidence(rule: CorrelationRule, signals: list[Signal], window: timedelta)
 async def correlate_org(org_id: uuid.UUID, *, window_hours: int | None = None, create: bool = True, asset_id: uuid.UUID | None = None, actor: str | None = None) -> list[dict[str, Any]]:  # fmt: skip
     from app.modules.incidents.service import announce
 
+    if await get_redis().exists(f"simulating:{org_id}"):
+        return []  # made-up alerts are about for a moment; the next sweep finds the real ones
     results, news = [], []
     async with db_session(org_id=org_id) as db:
         await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 7))"), {"k": f"correlate:{org_id}"})

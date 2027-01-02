@@ -201,16 +201,20 @@ def _local_keys() -> dict[bytes, bytes]:
     return {hashlib.sha256(b"cybershield-master:" + k).digest()[:8]: k for k in keys}
 
 
-def wrapping_key_id() -> bytes:
+def wrapping_key_id(own_key: str | None = None) -> bytes:
     """Names the master key that new values are wrapped with. It reveals nothing about the key."""
     settings = get_settings()
     if settings.kms_provider == "aws":
-        return hashlib.sha256(settings.kms_envelope_key_id.encode()).digest()[:8]
+        return hashlib.sha256((own_key or settings.kms_envelope_key_id).encode()).digest()[:8]
     return next(iter(_local_keys()))
 
 
-def wrapped_with_current_key(blob: bytes) -> bool:
-    return blob[:1] == b"\x02" and blob[1:9] == wrapping_key_id()
+def wrapped_with_current_key(blob: bytes, own_key: str | None = None) -> bool:
+    return blob[:1] == b"\x02" and blob[1:9] == wrapping_key_id(own_key)
+
+
+class KeyUnavailable(Exception):
+    """AWS refused to use the key: usually because the customer switched their own key off."""
 
 
 def _kms_client() -> Any:
@@ -219,13 +223,22 @@ def _kms_client() -> Any:
     return boto3.client("kms", region_name=get_settings().s3_region)
 
 
-def encrypt_secret(plaintext: str, context: str) -> bytes:
+def _kms(call: str, **kwargs: Any) -> Any:
+    from botocore.exceptions import ClientError
+
+    try:
+        return getattr(_kms_client(), call)(**kwargs)
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] in ("AccessDeniedException", "DisabledException", "KMSInvalidStateException", "NotFoundException"):
+            raise KeyUnavailable(exc.response["Error"]["Code"]) from exc
+        raise
+
+
+def encrypt_secret(plaintext: str, context: str, own_key: str | None = None) -> bytes:
     """`context` (table:row) is bound as associated data, so a ciphertext cannot be moved to another row."""
     settings, aad = get_settings(), context.encode()
     if settings.kms_provider == "aws":
-        result = _kms_client().generate_data_key(
-            KeyId=settings.kms_envelope_key_id, KeySpec="AES_256", EncryptionContext={"ctx": context}
-        )
+        result = _kms("generate_data_key", KeyId=own_key or settings.kms_envelope_key_id, KeySpec="AES_256", EncryptionContext={"ctx": context})  # fmt: skip
         data_key, wrapped = result["Plaintext"], result["CiphertextBlob"]
     else:
         data_key, nonce = AESGCM.generate_key(256), os.urandom(12)
@@ -233,7 +246,7 @@ def encrypt_secret(plaintext: str, context: str) -> bytes:
     nonce = os.urandom(12)
     return (
         b"\x02"
-        + wrapping_key_id()
+        + wrapping_key_id(own_key)
         + len(wrapped).to_bytes(2, "big")
         + wrapped
         + nonce
@@ -257,7 +270,7 @@ def decrypt_secret(blob: bytes, context: str) -> str:
     size = int.from_bytes(body[:2], "big")
     wrapped, rest = body[2 : 2 + size], body[2 + size :]
     if get_settings().kms_provider == "aws":
-        data_key = _kms_client().decrypt(CiphertextBlob=wrapped, EncryptionContext={"ctx": context})["Plaintext"]
+        data_key = _kms("decrypt", CiphertextBlob=wrapped, EncryptionContext={"ctx": context})["Plaintext"]
     else:
         data_key = _open_local(wrapped, aad, key_id)
     return AESGCM(data_key).decrypt(rest[:12], rest[12:], aad).decode()

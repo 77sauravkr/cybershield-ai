@@ -172,7 +172,8 @@ export function AppShell() {
       <div className="flex min-w-0 flex-1 flex-col">
         {DEMO && <p className="border-b border-line bg-elevated px-4 py-1.5 text-center text-xs text-muted">Shared demo with made-up data. It resets often, and some actions are switched off.</p>}
         <TopHeader showStream={search} />
-        <main id="main" ref={main} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto p-4 outline-none sm:p-6">
+        {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a page with nothing to click must still scroll from the keyboard */}
+        <main id="main" ref={main} tabIndex={0} className="min-h-0 flex-1 overflow-y-auto p-4 outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset sm:p-6">
           <div className="mx-auto max-w-[1500px]"><Outlet /></div>
         </main>
       </div>

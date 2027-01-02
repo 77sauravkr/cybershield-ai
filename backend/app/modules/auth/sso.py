@@ -23,8 +23,9 @@ from app.core.deps import Allow, TenantDb, check_fresh_mfa
 from app.core.exceptions import ApiError, invalid, not_found
 from app.core.rate_limit import limit_ip
 from app.core.redis import get_redis
-from app.core.security import decrypt_secret, encrypt_secret, hash_password
+from app.core.security import decrypt_secret, hash_password
 from app.core.ssrf_guard import GuardedClient, SsrfBlocked, check_url
+from app.core.tenant_keys import seal
 from app.db.models import Domain, Role, SsoConnection, User, UserRole
 from app.db.session import db_session, set_context
 from app.modules.auth.router import _agent, set_cookies
@@ -113,7 +114,7 @@ async def create(body: ConnectionIn, p: Allow("org:update"), db: TenantDb):
         config = {"idp_entity_id": body.idp_entity_id, "idp_sso_url": body.idp_sso_url, "idp_certificate_pem": body.idp_certificate_pem}  # fmt: skip
     row = SsoConnection(id=uuid.uuid4(), organization_id=p.org_id, protocol=body.protocol, display_name=body.display_name, email_domain=domain, default_role=body.default_role, config_json=config, enabled=True)  # fmt: skip
     if body.client_secret:
-        row.encrypted_credentials = encrypt_secret(body.client_secret, f"sso_connections:{row.id}")
+        row.encrypted_credentials = await seal(db, p.org_id, body.client_secret, f"sso_connections:{row.id}")
     db.add(row)
     await db.flush()
     await audit(db, "sso.connection.created", "sso_connection", row.id, **p.actor, details={"protocol": body.protocol, "domain": domain})  # fmt: skip

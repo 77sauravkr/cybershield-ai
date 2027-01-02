@@ -14,7 +14,10 @@
 | Our scanner used against someone | Proof of domain ownership, written confirmation, private and cloud-metadata addresses blocked, DNS answer pinned, 10 requests a second at most | `test_core.py`, `test_engines.py` with a deliberately weak API |
 | Card numbers or passwords reach us | Refused at the edge with `422`, and scrubbed from logs twice | `test_engines.py`, `test_core.py` |
 | Someone edits history | Audit entries are chained by hash; the database refuses changes. Evidence files are locked in S3 | `python -m app.cli verify-audit` |
-| Script injection | React escaping, no raw HTML, strict content policy. Spreadsheet formulas in exports are neutralised | Browser and unit tests with hostile text |
+| A caller steers a customer's phone | Signals from the bank's app hold the payment, even after a correct code | `test_lab.py` |
+| An intruder looks around unnoticed | Decoy keys and addresses; each use opens a P1 case | `test_lab.py` |
+| An alarm stopped working and nobody knows | 30 known attacks can be played at any time; a missed one is shown as missed | `test_lab.py` |
+| Script injection | React escaping, no raw HTML, strict content policy without inline scripts or styles, integrity hashes on the start files. Spreadsheet formulas in exports are neutralised | Browser and unit tests with hostile text |
 | Hostile text aimed at the language model | Evidence is passed as data, answers must cite real evidence ids, no actions are possible, off by default | `test_hub.py` |
 | Unsafe release | Bandit, Semgrep, Trivy, signed images with a contents list, human approval, automatic rollback | `.github/workflows` |
 

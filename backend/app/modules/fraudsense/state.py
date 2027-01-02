@@ -32,6 +32,7 @@ class State:
     auth_risk: float = 0.0
     peer_median: float | None = None
     blocked: str | None = None
+    steered: str | None = None  # signs that somebody else controls the customer's device
     flag: str | None = None  # a corporate approval warning on this payment or account
 
 
@@ -55,7 +56,7 @@ def keys(org: Any, account: str, beneficiary: str | None) -> dict[str, str]:
 async def read(org: uuid.UUID, account: str, beneficiary: str | None, channel: str, tx_ref: str, at: datetime) -> State:
     k, now = keys(org, account, beneficiary), at.timestamp()
     async with get_redis().pipeline(transaction=False) as p:
-        p.mget(k["warm_a"], k["warm_b"], f"fs_peer:{org}:{channel}", f"fs:flag:{org}:tx:{tx_ref}", f"fs:flag:{org}:acct:{account}")
+        p.mget(k["warm_a"], k["warm_b"], f"fs_peer:{org}:{channel}", f"fs:flag:{org}:tx:{tx_ref}", f"fs:flag:{org}:acct:{account}", f"cs:steered:{org}:{account}")
         p.zrangebyscore(k["hist"], now - KEEP_DAYS * DAY, now + 1)
         p.zrangebyscore(k["payers"], now - DAY, now + 1)
         p.zrangebyscore(k["in"], now - 2 * 3600, now + 1)
@@ -70,7 +71,7 @@ async def read(org: uuid.UUID, account: str, beneficiary: str | None, channel: s
     state.first_paid = datetime.fromtimestamp(float(first), UTC) if first else None
     state.auth_risk = max((float(m.split(":")[0]) for m in risk), default=0.0)
     state.peer_median = float(marks[2]) or None if marks[2] else None
-    state.flag = marks[3] or marks[4]
+    state.flag, state.steered = marks[3] or marks[4], marks[5]
     for raw in block[1:]:
         if raw and ((rule := json.loads(raw))["until"] is None or datetime.fromisoformat(rule["until"]) > at):
             state.blocked = rule["reason"]

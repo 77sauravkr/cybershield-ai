@@ -17,6 +17,7 @@ from app.core.deps import Allow, TenantDb, check_fresh_mfa, invalidate_policy
 from app.core.exceptions import ApiError, forbidden, invalid, not_found
 from app.core.pagination import paginate
 from app.core.privacy_filter import find_violation
+from app.core.security import KeyUnavailable
 from app.core.ssrf_guard import SsrfBlocked
 from app.db.models import Incident, IncidentEvidence, Integration, SoarAction, VendorPartner
 from app.db.session import db_session
@@ -167,6 +168,8 @@ async def execute(org_id: uuid.UUID, action_id: uuid.UUID) -> None:
             error = f"HTTP {code}" if code >= 300 else None
         except Refused as exc:
             error = str(exc)[:200]
+        except KeyUnavailable:
+            error = "your encryption key cannot be used right now"
         except (KeyError, ValueError, TypeError):  # an answer we do not understand must not leave the action half done
             error = "the other system gave an answer we could not read"
         except (SsrfBlocked, httpx.HTTPError, httpcore.NetworkError, httpcore.TimeoutException, OSError) as exc:

@@ -31,6 +31,7 @@ from app.db.models import (
     VendorPartner,
 )
 from app.modules.auth.schemas import Strict
+from app.modules.bankshield.client_signals import ClientSignals
 from app.modules.fraudsense import mules, service, simulator, state, sync
 
 router = APIRouter(prefix="/api/v1/fraudsense", tags=["fraudsense"])
@@ -199,6 +200,7 @@ async def feedback(case_id: uuid.UUID, body: FeedbackIn, p: Allow("fraudsense:re
 
 # --- before the payment leaves --------------------------------------------------------------------------------------
 class PaymentIn(TransactionIn):
+    client_signals: ClientSignals | None = None
     step_up_completed: bool = False  # the customer passed a second factor for this payment
     is_synthetic: bool = False
 

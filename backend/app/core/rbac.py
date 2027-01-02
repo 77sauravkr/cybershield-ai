@@ -38,6 +38,8 @@ PERMISSIONS: dict[str, str] = {
     "integrations:ingest": "Send alerts from other security tools",
     "vendors:read": "View vendors and their limits",
     "vendors:write": "Add and change vendors",
+    "deception:read": "View decoys",
+    "deception:manage": "Place and remove decoys",
     "notifications:policy": "Change tenant escalation policy",
     "audit:read": "View the audit log",
     "platform:admin": "Operate the platform console",
@@ -58,7 +60,7 @@ ROLES: dict[str, tuple[str, str, set[str]]] = {
         | {
             "org:update", "members:read", "members:write", "assets:tag", "assets:write", "domains:manage",
             "leakwatch:manage", "api_guardian:write", "api_guardian:scan", "auditor:scan", "integrations:read",
-            "integrations:write", "notifications:policy", "reports:write", "vendors:write",
+            "integrations:write", "notifications:policy", "reports:write", "vendors:write", "deception:read",
         },
     ),
     "security_lead": (
@@ -72,7 +74,7 @@ ROLES: dict[str, tuple[str, str, set[str]]] = {
         _READ
         | {
             "assets:tag", "alerts:triage", "leakwatch:manage", "api_guardian:write", "api_guardian:scan",
-            "auditor:scan", "intelligence:correlate", "incidents:write", "soar:request", "fraudsense:review",
+            "auditor:scan", "intelligence:correlate", "incidents:write", "soar:request", "fraudsense:review", "deception:read",
         },
     ),
     "fraud_analyst": (

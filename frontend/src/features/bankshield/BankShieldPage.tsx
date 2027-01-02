@@ -24,7 +24,7 @@ const BS_RULES = [
   ["BS_IMPOSSIBLE_TRAVEL", "Impossible travel"], ["BS_BRUTE_FORCE_ACCOUNT", "Brute force"], ["BS_CREDENTIAL_STUFFING_IP", "Credential stuffing"], ["BS_SUCCESS_AFTER_BURST", "Success after failures"],
   ["BS_UNSEEN_DEVICE_HIGH_RISK", "New device"], ["BS_DEVICE_FANOUT", "One device, many accounts"], ["BS_MALICIOUS_IP", "Known bad address"], ["BS_SESSION_HIJACK_INDICATOR", "Session hijack signs"],
   ["BS_MFA_DISABLED", "Two-step turned off"], ["BS_NO_MFA_PRIVILEGED_ASSET", "No two-step on a critical system"], ["BS_RISKY_PROFILE_CHANGE", "Risky profile change"],
-  ["BS_EDGE_BOT_FLOOD", "Bot flood at the firewall"], ["BS_MC_SAME_PERSON", "Same person made and approved"], ["BS_MC_SAME_DEVICE", "Made and approved on one device"], ["BS_MC_OTP_BYPASSED", "One-time code skipped"], ["BS_MC_NO_OTP", "One-time code missing"], ["BS_MC_DORMANT_PAYOUT", "Silent account pays out"], ["BS_MC_CHANGE_BEFORE_PAYOUT", "Limit changed before payout"],
+  ["BS_REMOTE_ACCESS", "Remote access active"], ["BS_PASTED_WHILE_STEERED", "Pasted while steered"], ["BS_SCREEN_OVERLAY", "App over the screen"], ["BS_AUTOMATED_CLIENT", "Driven by a program"], ["BS_EDGE_BOT_FLOOD", "Bot flood at the firewall"], ["BS_MC_SAME_PERSON", "Same person made and approved"], ["BS_MC_SAME_DEVICE", "Made and approved on one device"], ["BS_MC_OTP_BYPASSED", "One-time code skipped"], ["BS_MC_NO_OTP", "One-time code missing"], ["BS_MC_DORMANT_PAYOUT", "Silent account pays out"], ["BS_MC_CHANGE_BEFORE_PAYOUT", "Limit changed before payout"],
 ].map(([value, label]) => ({ value, label }));
 
 export default function BankShieldPage() {

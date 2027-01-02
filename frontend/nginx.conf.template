@@ -8,8 +8,9 @@ server {
   gzip on;
   gzip_types text/css application/javascript application/json image/svg+xml;
 
-  # Everything the app needs comes from this origin. Styles set by the chart and graph libraries need 'unsafe-inline'.
-  set $csp "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+  # Everything the app needs comes from this origin. The chart and graph libraries set styles through the DOM, which this allows;
+  # style attributes and <style> blocks in markup stay blocked. The browser tests run with this same policy (vite.config.ts).
+  set $csp "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
   add_header Content-Security-Policy $csp always;
   add_header X-Content-Type-Options nosniff always;
   add_header X-Frame-Options DENY always;

@@ -34,6 +34,7 @@ from app.db.models import (  # fmt: skip
 )
 from app.db.session import db_session
 from app.modules.findings.service import finish_job, guarded_job, start_job
+from app.modules.reports import annex
 
 TEMPLATES = {
     "executive_posture": "Executive Security Posture Summary",
@@ -43,6 +44,8 @@ TEMPLATES = {
     "dependency_patch_compliance": "Dependency, CVE and Patch Compliance Report",
     "incident_audit_readiness": "Incident and Audit Log Readiness Pack",
     "incident_closure": "Incident Closure Report",
+    "certin_annex": "Incident Report Draft (CERT-In and RBI)",
+    "attack_simulation": "Attack Simulation Report",
 }
 WATERMARK = "CONTAINS SYNTHETIC DEMO DATA"
 NOTICE = "Prepared from data in this workspace. It supports a compliance review; it is not a certificate or legal advice."
@@ -208,9 +211,19 @@ async def render_report(org_id: str, report_id: str) -> None:
         org, c = uuid.UUID(org_id), job.config_json
         start = datetime.combine(date.fromisoformat(c["date_from"]), time.min, utcnow().tzinfo)
         end = datetime.combine(date.fromisoformat(c["date_to"]), time.max, utcnow().tzinfo)
+        results = None
+        if job.job_type == "attack_simulation":
+            from app.modules.reports import stress
+
+            results = await stress.run(org)
         async with db_session(org_id=org) as db:
             organisation = await db.get(Organization, org)
-            data = await gather(db, job.job_type, start, end, c["include_synthetic"], [uuid.UUID(x) for x in c.get("filter_asset_ids", [])], c.get("incident_id"))  # fmt: skip
+            if results is not None:
+                data = annex.simulation(results)
+            elif job.job_type == "certin_annex":
+                data = await annex.gather(db, uuid.UUID(c["incident_id"]))
+            else:
+                data = await gather(db, job.job_type, start, end, c["include_synthetic"], [uuid.UUID(x) for x in c.get("filter_asset_ids", [])], c.get("incident_id"))  # fmt: skip
         if c.get("masked"):
             data = {**data, "facts": [(k, mask_emails(v)) for k, v in data["facts"]], "tables": mask_emails(data["tables"])}  # fmt: skip
         meta = {"title": TEMPLATES[job.job_type], "organisation": organisation.name, "period": f"{c['date_from']} to {c['date_to']} (UTC)", "generated_at": utcnow().strftime("%Y-%m-%d %H:%M UTC")}  # fmt: skip
@@ -223,7 +236,7 @@ async def render_report(org_id: str, report_id: str) -> None:
             blob, mime = json.dumps(body, default=str, indent=2).encode(), "application/json"
         key = f"{org_id}/{report_id}.{c['format']}"
         await storage.put("reports", key, blob, mime)
-        await finish_job(org_id, report_id, "completed", artifact_storage_key=key, artifact_sha256=hashlib.sha256(blob).hexdigest(), config_json={**c, "size": len(blob), "contains_synthetic": data["synthetic"]})  # fmt: skip
+        await finish_job(org_id, report_id, "completed", artifact_storage_key=key, artifact_sha256=hashlib.sha256(blob).hexdigest(), config_json={**c, "size": len(blob), "contains_synthetic": data["synthetic"], **({"results": results} if results is not None else {})})  # fmt: skip
         if job.authorized_by:
             from app.modules.notifications.service import notify_users
 

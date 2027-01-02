@@ -78,8 +78,8 @@ async def _cleared_pair(db: AsyncSession, tx: dict[str, Any]) -> bool:
 def extra_rules(f: dict[str, float], signals: dict[str, float]) -> list[RuleHit]:
     """Signals that the model was not trained on."""
     hits = []
-    if signals["tx_count_5m"] >= 5:
-        hits.append(RuleHit("FS_VELOCITY_5M", 70, f"{int(signals['tx_count_5m'])} transactions within 5 minutes", floor=60))  # fmt: skip
+    if signals["tx_count_5m"] >= 5:  # from ten on, one every 30 seconds, this is a drain and a person should look
+        hits.append(RuleHit("FS_VELOCITY_5M", 70, f"{int(signals['tx_count_5m'])} transactions within 5 minutes", floor=70 if signals["tx_count_5m"] >= 10 else 60))  # fmt: skip
     if signals["peer_ratio"] >= 10 and signals["history"] < 5:
         hits.append(RuleHit("FS_PEER_OUTLIER", 70, f"New account sent {signals['peer_ratio']:.0f} times the usual amount for this channel"))  # fmt: skip
     if signals["pass_through"] >= 0.8:

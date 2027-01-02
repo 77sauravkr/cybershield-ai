@@ -45,9 +45,17 @@ Choices made while building, where the blueprint left a question open or contrad
 | 39 | Own indicator feeds live in their own table with row security | In the shared table one customer's wrong feed would have affected all others | None needed |
 | 40 | Lookalike domains use the certificate log and DNS questions, and never open the other site | Opening it would tell the attacker, and is not ours to do. crt.sh learns the name that was looked up; monitoring can be switched off for each domain | Small |
 | 41 | Each containment tool has a fixed address or a strictly checked one | A changed setting must not send an admin token to somebody else | None needed |
+| 42 | The device sends yes-or-no answers and one number about rhythm, never keys or clipboard | We do not need what was typed, and holding it would be a risk. Fields that could carry it are refused | None needed |
+| 43 | A steered session holds the payment even after a correct one-time code | In this fraud the caller asks the victim for the code | Setting in code |
+| 44 | A changed typing rhythm alone raises no alert to act on | People are tired, or use one hand. It adds weight to other signs | Small |
+| 45 | A used decoy gets the same answer as any wrong key or address | The visitor must not learn that they were seen | None needed |
+| 46 | The attack simulation runs inside the customer's own workspace, notifies nobody and deletes its rows | Only there do the customer's own rules and suppressions apply. Real alerts still arrive meanwhile, but new cases wait until it ends | Small |
+| 47 | Ten or more transfers in five minutes now raise an alert by themselves | The simulation showed that a fast drain of small amounts only reached a low score | Setting in code |
+| 48 | The CERT-In and RBI draft is never sent by the platform | Whether something is reportable is a legal decision | None needed |
+| 49 | A customer's own key covers connector passwords and signing secrets, not authenticator codes or database rows | One person can belong to several customers. Rows are protected by disk encryption and row security | Large |
 
 Tables beyond the blueprint's 26: user_tokens, audit_chain_heads, suppression_rules, report_schedules, kev_catalog, vuln_advisories, threat_indicators,
-feed_status, demo_inquiries, sso_connections, webauthn_credentials, soar_actions, scan_agents, payment_decisions, org_threat_indicators.
+feed_status, demo_inquiries, sso_connections, webauthn_credentials, soar_actions, scan_agents, payment_decisions, org_threat_indicators, canary_traps.
 
 Sources for the AWS choices: [ECS blue/green with a load balancer](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/alb-resources-for-blue-green.html),
 [Fluent Bit configuration from S3](https://github.com/aws/aws-for-fluent-bit/blob/mainline/use_cases/init-process-for-fluent-bit/README.md).

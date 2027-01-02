@@ -156,6 +156,8 @@ async def check_key_limits(info: dict[str, Any], request: Request) -> None:
 
 
 async def resolve_api_key(raw: str, request: Request) -> Principal:
+    from app.modules.deception.service import find as find_trap
+    from app.modules.deception.service import trip
     from app.modules.vendors.runtime import count_call
     from app.modules.vendors.service import find_for_key, snapshot
 
@@ -180,7 +182,12 @@ async def resolve_api_key(raw: str, request: Request) -> Principal:
                 "secret": base64.b64encode(row.encrypted_credentials or b"").decode(),  # still encrypted
                 "vendor": snapshot(vendor, organisation.default_timezone) if vendor else None,
             }  # fmt: skip
+        if not info and raw.startswith("cs_live_") and (trap := await find_trap(digest)):
+            info = {"trap": trap}
         await get_redis().set(f"key_policy_3:{digest}", json.dumps(info), ex=POLICY_TTL)
+    if "trap" in info:  # a decoy: raise the alarm, and answer exactly as for any wrong key
+        await trip(info["trap"], f"{request.method} {request.url.path}")
+        info = {}
     if not info:
         raise ApiError(401, "INVALID_API_KEY", "The API key is not valid or was revoked.")
     try:

@@ -8,7 +8,7 @@ from app.core.exceptions import ApiError
 PROHIBITED_KEYS = {
     "password", "passwd", "pwd", "passphrase", "secret", "client_secret", "raw_token", "token", "access_token",
     "refresh_token", "private_key", "cvv", "cvv2", "cvc", "pan", "pin", "card_number", "cardnumber", "otp",
-    "ssn", "aadhaar", "plaintext_secret",
+    "ssn", "aadhaar", "plaintext_secret", "keystrokes", "key_log", "keylog", "typed_text", "clipboard", "clipboard_text", "screen_content",
 }  # fmt: skip
 _DIGITS = re.compile(r"(?<![\w.-])(?:\d[ -]?){12,18}\d(?![\w.-])")
 

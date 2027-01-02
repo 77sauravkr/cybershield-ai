@@ -91,6 +91,26 @@ Steps: `maker_created`, `checker_approved`, `otp_challenge_passed`, `otp_challen
 Use the same `tx_ref` as `external_tx_ref` in the payment check: a payment whose approval was broken is then put on hold. "No one-time code" is only reported
 if you send `otp_challenge_passed` steps, because otherwise we cannot know.
 
+## Send signs that somebody steers your customer
+
+In many scams the customer signs in themselves while a caller watches or controls the phone. Scope `bankshield:ingest`:
+
+```bash
+curl -X POST "$BASE/bankshield/client-signals" -H "X-API-Key: $KEY" -H "Content-Type: application/json" -d '{
+  "events": [{"actor_ref": "acct_8f2c", "remote_access_active": true, "account_number_pasted": true, "occurred_at": "2027-01-02T10:15:00+05:30"}]}'
+```
+
+Use the same pseudonym as `account_pseudonym` in the payment check: for 30 minutes a payment of a steered account is put on hold. You can also add `"client_signals": {...}` to a
+sign-in event or to the payment check itself.
+
+| Field | Who can know it |
+|---|---|
+| `remote_access_active`, `screen_share_active`, `accessibility_overlay` | Only your mobile app |
+| `account_number_pasted`, `automation_detected`, `typing_cadence_var` | Your app or your web page. [`sdk/web/client-signals.js`](../sdk/web/client-signals.js) measures them |
+
+Never send what was typed or pasted: such fields are refused with `422`. Send the signals through your own server, because an ingestion key does not belong in a web page or an app.
+Tell your customers about it in your privacy notice; your counsel should check the wording.
+
 ## Give a vendor its own key
 
 Make one key for each partner and choose it on the Vendors page. Its calls and payouts are then counted by the hour. Over its limit, or outside its working hours, its payments

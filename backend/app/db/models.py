@@ -105,6 +105,7 @@ class Organization(Base):
     event_retention_days = num(180)
     audit_retention_days = num(365)
     settings_json = js()
+    encryption_key_arn = s(2048, True)  # the customer's own KMS key; empty means ours
     created_at = now()
     updated_at = now(True)
     __table_args__ = (
@@ -1065,6 +1066,25 @@ class OrgThreatIndicator(Base):
     updated_at = now(True)
 
 
+
+# --- 014 resilience -------------------------------------------------------------------------------------------------
+class CanaryTrap(Base):
+    __tablename__ = "canary_traps"
+    id = pk()
+    organization_id = org()
+    trap_type = s(16)
+    label = s(120)
+    placed_at = s(255)
+    trap_token_hash = col(CHAR(64), nullable=False, unique=True)
+    hint = s(40)
+    trigger_count = num(0)
+    last_triggered_at = ts()
+    last_source_ip = col(INET)
+    active = flag(True)
+    created_by = ref("users")
+    created_at = now()
+
+
 MIGRATION_TABLES: dict[str, list[type[Base]]] = {
     "001": [Organization, User, Role, Permission, RolePermission, UserRole, UserSession, UserToken],
     "002": [Asset, Domain, Integration, AuditLog, AuditChainHead],
@@ -1076,6 +1096,7 @@ MIGRATION_TABLES: dict[str, list[type[Base]]] = {
     "008": [Incident, IncidentEvidence, ReportSchedule],
     "009": [KevEntry, VulnAdvisory, ThreatIndicator, FeedStatus, DemoInquiry],
     "010": [SsoConnection, WebauthnCredential, SoarAction, ScanAgent],
+    "014": [CanaryTrap],
     "013": [MuleCluster, DiscoveredShadowApi, LookalikeDomain, OrgThreatIndicator],
     "012": [VendorPartner, WorkflowAuditEvent, BeneficiaryCooldown, PaymentDecision],
 }

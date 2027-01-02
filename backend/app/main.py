@@ -30,6 +30,7 @@ from app.modules.auth.router import router as auth
 from app.modules.auth.schemas import Strict
 from app.modules.auth.sso import router as sso
 from app.modules.bankshield.router import router as bankshield
+from app.modules.deception.router import router as deception
 from app.modules.fraudsense.router import router as fraudsense
 from app.modules.incidents.router import router as incidents
 from app.modules.integrations.router import router as integrations
@@ -99,7 +100,7 @@ def create_app() -> FastAPI:
         expose_headers=["X-Correlation-ID", "X-RateLimit-Remaining", "Retry-After", "Content-Disposition"],
     )  # fmt: skip
     app.add_middleware(PlatformMiddleware)
-    for router in (auth, passkeys, sso, organizations, assets, bankshield, leakwatch, api_guardian, fraudsense, auditor, intelligence, incidents, soar, vendors, reports, integrations, notifications, admin, agents, ws_router):  # fmt: skip
+    for router in (auth, passkeys, sso, organizations, assets, bankshield, leakwatch, api_guardian, fraudsense, auditor, intelligence, incidents, soar, vendors, deception, reports, integrations, notifications, admin, agents, ws_router):  # fmt: skip
         app.include_router(router)
 
     @app.get("/api/v1/health", tags=["platform"])

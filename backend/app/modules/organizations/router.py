@@ -23,7 +23,8 @@ from app.core.exceptions import ApiError, forbidden, invalid, not_found
 from app.core.rate_limit import enforce
 from app.core.rbac import API_KEY_SCOPES
 from app.core.request_signing import new_signing_secret
-from app.core.security import encrypt_secret, sha256_hex
+from app.core.security import KeyUnavailable, decrypt_secret, encrypt_secret, sha256_hex
+from app.core.tenant_keys import seal
 from app.db.models import (
     Asset,
     AuditLog,
@@ -405,6 +406,42 @@ async def create_role(org_id: uuid.UUID, body: RoleIn, p: Allow("members:write")
     return envelope({"id": str(role.id), "name": role.name})
 
 
+# --- the customer's own encryption key ------------------------------------------------------------------------------
+class EncryptionKeyIn(Strict):
+    key_arn: str | None = Field(default=None, max_length=2048, pattern=r"^arn:aws(-[a-z]+)*:kms:[a-z0-9-]+:\d{12}:key/[0-9a-f-]{36}$")
+
+
+@router.get("/organizations/{org_id}/encryption-key")
+async def encryption_key(org_id: uuid.UUID, p: Allow("org:update"), db: TenantDb):
+    own_org(org_id, p)
+    organisation = await db.get(Organization, org_id)
+    return envelope({"key_arn": organisation.encryption_key_arn, "available": get_settings().kms_provider == "aws"})
+
+
+@router.put("/organizations/{org_id}/encryption-key")
+async def set_encryption_key(org_id: uuid.UUID, body: EncryptionKeyIn, p: Allow("org:update"), db: TenantDb):
+    """Checks the key, then moves every secret of this organisation to it. All or nothing."""
+    from app.db.rotate_keys import move_organisation
+
+    own_org(org_id, p)
+    check_fresh_mfa(p)
+    if "org_owner" not in p.roles:
+        raise forbidden("Only the owner can change the encryption key.")
+    if get_settings().kms_provider != "aws":
+        raise ApiError(409, "KMS_NOT_AVAILABLE", "Your own key needs the AWS installation of this platform.")
+    probe = f"key-check:{org_id}"
+    try:
+        if decrypt_secret(encrypt_secret("ok", probe, body.key_arn), probe) != "ok":
+            raise KeyUnavailable
+    except KeyUnavailable as exc:
+        raise invalid("We may not use this key. Allow our role kms:GenerateDataKey and kms:Decrypt in its key policy.", "KEY_REFUSED", "key_arn") from exc  # fmt: skip
+    organisation = await db.get(Organization, org_id, with_for_update=True)
+    before, organisation.encryption_key_arn = organisation.encryption_key_arn, body.key_arn
+    moved = await move_organisation(db, org_id, body.key_arn)
+    await audit(db, "org.encryption_key.changed", "organization", org_id, **p.actor, details={"before": before, "after": body.key_arn, "moved": moved})  # fmt: skip
+    return envelope({"key_arn": body.key_arn, "moved": moved})
+
+
 # --- ingestion keys -------------------------------------------------------------------------------------------------
 def key_view(k: Integration) -> dict[str, Any]:
     expired = k.status == "active" and k.expires_at is not None and k.expires_at <= utcnow()
@@ -442,7 +479,7 @@ async def create_key(org_id: uuid.UUID, body: KeyIn, p: Allow("org:update"), db:
     key.cert_fingerprint_sha256, key.require_signature = body.cert_fingerprint_sha256, bool(body.require_signature)
     signing = new_signing_secret() if body.require_signature else None
     if signing:
-        key.encrypted_credentials = encrypt_secret(signing, f"integrations:{key.id}")
+        key.encrypted_credentials = await seal(db, org_id, signing, f"integrations:{key.id}")
     db.add(key)
     await db.flush()
     await audit(db, "org.ingestion_key.created", "ingestion_key", key.id, **p.actor, details={"label": body.label, "scopes": body.scopes, "allowed_cidrs": key.allowed_cidrs, "expires_at": key.expires_at, "require_signature": key.require_signature})  # fmt: skip
@@ -484,7 +521,7 @@ async def new_key_signing_secret(org_id: uuid.UUID, key_id: uuid.UUID, p: Allow(
     check_fresh_mfa(p)
     key = await own_key(db, key_id)
     signing = new_signing_secret()
-    key.encrypted_credentials = encrypt_secret(signing, f"integrations:{key.id}")
+    key.encrypted_credentials = await seal(db, org_id, signing, f"integrations:{key.id}")
     await audit(db, "org.ingestion_key.signing_secret_created", "ingestion_key", key_id, **p.actor)
     await db.commit()
     await invalidate_policy(key_hash=key.key_hash)
