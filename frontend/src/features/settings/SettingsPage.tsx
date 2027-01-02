@@ -3,14 +3,15 @@ import { dateTime, words, zones } from "@/components/format";
 import { Button, Checkbox, Input, Select, Tabs, Textarea } from "@/components/ui/controls";
 import { Card, Facts, Loaded, PageHeader } from "@/components/ui/status";
 import { FormError } from "@/features/auth/AuthCard";
-import { useAct, useApi, useFilters } from "@/hooks/useApi";
-import { patch } from "@/services/api";
-import { useOrgId, usePermission, useSession } from "@/stores/session";
+import { useApi, useFilters } from "@/hooks/useApi";
+import { useOrgId, usePermission } from "@/stores/session";
 import type { Organisation } from "@/types";
 import { IngestionKeys } from "./IngestionKeys";
+import { PaymentPolicy } from "./PaymentPolicy";
 import { SsoConnections } from "./SsoConnections";
+import { useSave } from "./useSave";
 
-type Tab = "general" | "security" | "sso" | "keys";
+type Tab = "general" | "security" | "payments" | "sso" | "keys";
 
 export default function SettingsPage() {
   const org = useOrgId();
@@ -21,17 +22,12 @@ export default function SettingsPage() {
   return (
     <>
       <PageHeader title="Org Settings">{!manage && "You can look, but only an owner or admin can change these."}</PageHeader>
-      <div className="mb-4"><Tabs<Tab> label="Settings" value={tab} onChange={(t) => f.set("tab", t === "general" ? "" : t)} tabs={[{ id: "general", label: "General" }, { id: "security", label: "Security" }, { id: "sso", label: "Single sign-on" }, ...(manage ? [{ id: "keys" as Tab, label: "Ingestion keys" }] : [])]} /></div>
+      <div className="mb-4"><Tabs<Tab> label="Settings" value={tab} onChange={(t) => f.set("tab", t === "general" ? "" : t)} tabs={[{ id: "general", label: "General" }, { id: "security", label: "Security" }, { id: "payments", label: "Payment checks" }, { id: "sso", label: "Single sign-on" }, ...(manage ? [{ id: "keys" as Tab, label: "Ingestion keys" }] : [])]} /></div>
       <div role="tabpanel" aria-label={words(tab)} className="max-w-4xl">
-        {tab === "sso" ? <SsoConnections /> : tab === "keys" && manage ? <IngestionKeys /> : <Loaded query={q}>{(o) => tab === "security" ? <Security key={o.id + JSON.stringify(o.settings)} o={o} manage={manage} /> : <General key={JSON.stringify(o)} o={o} manage={manage} />}</Loaded>}
+        {tab === "sso" ? <SsoConnections /> : tab === "keys" && manage ? <IngestionKeys /> : <Loaded query={q}>{(o) => tab === "security" ? <Security key={o.id + JSON.stringify(o.settings)} o={o} manage={manage} /> : tab === "payments" ? <PaymentPolicy key={o.id + JSON.stringify(o.settings)} o={o} manage={manage} /> : <General key={JSON.stringify(o)} o={o} manage={manage} />}</Loaded>}
       </div>
     </>
   );
-}
-
-function useSave(o: Organisation) {
-  const reload = useSession((s) => s.reload);
-  return useAct((body: object) => patch(`/organizations/${o.id}`, body), { quiet: true, refresh: [`/organizations/${o.id}`], done: "Settings saved.", onSuccess: () => void reload().catch(() => undefined) });
 }
 
 function General({ o, manage }: { o: Organisation; manage: boolean }) {

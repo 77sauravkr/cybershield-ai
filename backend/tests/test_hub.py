@@ -39,7 +39,7 @@ async def test_dashboards(seeded):
     assert 0 < data["enterprise_risk_score"] <= 100 and len(data["engines"]) == 5 and all(c["score"] is not None for c in data["engines"])
     real = (await seeded.owner.get("/intelligence/risk-posture?exclude_synthetic=true"))["data"]
     assert real["incidents"]["open_by_priority"] == {} and real["enterprise_risk_score"] < data["enterprise_risk_score"]
-    assert len((await seeded.owner.get("/intelligence/rules"))["data"]) == 10
+    assert len((await seeded.owner.get("/intelligence/rules"))["data"]) == 12
     graph = (await seeded.owner.get("/intelligence/graph"))["data"]
     assert {"asset", "alert", "incident", "vulnerability", "account"} <= {n["kind"] for n in graph["nodes"]} and graph["edges"]
     ids = {n["id"] for n in graph["nodes"]}

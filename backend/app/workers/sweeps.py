@@ -11,7 +11,7 @@ from sqlalchemy import select, text, update
 
 from app.core.config import get_settings
 from app.core.context import log_org_id, utcnow
-from app.core.event_bus import DLQ, EVENTS, TRANSACTIONS, get_bus
+from app.core.event_bus import DLQ, EVENTS, PAYMENTS, TRANSACTIONS, get_bus
 from app.core.redis import get_redis
 from app.db.models import Organization, ScanJob, SoarAction
 from app.db.session import db_session
@@ -55,6 +55,8 @@ async def purge_tenant(org_id: uuid.UUID) -> None:
         for sql in (
             "DELETE FROM security_events WHERE occurred_at < :c AND organization_id = app_current_org_id()",
             "DELETE FROM transactions_metadata WHERE occurred_at < :c AND organization_id = app_current_org_id()",
+            "DELETE FROM payment_decisions WHERE decided_at < :c AND organization_id = app_current_org_id()",
+            "DELETE FROM workflow_audit_events WHERE occurred_at < :c AND organization_id = app_current_org_id()",
             "DELETE FROM risk_scores WHERE calculated_at < :c AND organization_id = app_current_org_id()",
             "DELETE FROM model_predictions WHERE created_at < :c AND organization_id = app_current_org_id()",
             "DELETE FROM notifications WHERE created_at < :c AND organization_id = app_current_org_id()",
@@ -74,7 +76,7 @@ async def beat_alive() -> None:
     await redis.set("worker_heartbeat:beat", utcnow().isoformat(), ex=180)
     depth: dict[str, Any] = {f"queue_{name}": int(await redis.llen(name)) for name in sorted(set(QUEUES.values()))}  # type: ignore[misc]
     if get_settings().event_bus_backend == "redis_streams":
-        depth |= {"stream_lag": await get_bus().lag(EVENTS, "ingest") + await get_bus().lag(TRANSACTIONS, "ingest"), "dead_letters": int(await redis.xlen(DLQ))}
+        depth |= {"stream_lag": sum([await get_bus().lag(s, "ingest") for s in (EVENTS, TRANSACTIONS, PAYMENTS)]), "dead_letters": int(await redis.xlen(DLQ))}
     if get_settings().is_prod:
         definition = {"Namespace": "Cybershield", "Dimensions": [["Environment"]], "Metrics": [{"Name": n, "Unit": "Count"} for n in depth]}
         depth |= {"Environment": get_settings().app_env, "_aws": {"Timestamp": int(time.time() * 1000), "CloudWatchMetrics": [definition]}}

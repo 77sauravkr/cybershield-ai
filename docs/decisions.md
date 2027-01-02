@@ -30,9 +30,17 @@ Choices made while building, where the blueprint left a question open or contrad
 | 24 | Signatures, network lists and certificates are optional for each key; an end date is not | Running customer feeds must not stop. Keys from before this release have no end date and are marked | Small |
 | 25 | If Redis is down, signed requests are refused with 503 | Without it a replay cannot be noticed. The sender retries and nothing is lost | Small |
 | 26 | The owner login may read and update encrypted rows of every tenant | Key rotation must reach all of them. That login already owns the tables; the running application sees no more than before | Medium |
+| 27 | The payment check answers from Redis and loads an account from the database only the first time | A database query for every payment would not keep to 50 ms under load | Large |
+| 28 | If the check cannot finish in 40 ms: a second step from INR 50,000 on, smaller payments go (DEC-07) | Holding everything would stop a bank's payments during a short fault; allowing everything would open a door. Each organisation can change it | Setting |
+| 29 | While the model still loads after a start, rules decide alone | Loading takes about a second and must not block payments | None needed |
+| 30 | Maker and checker behind one network address is not a warning by itself | Whole offices share one address. It adds weight to another finding | Small |
+| 31 | "No one-time code" is only reported for banks that send passed codes | We cannot know about codes that nobody tells us about | None needed |
+| 32 | A vendor over its limit, or with a cut-off request waiting, has its payments on hold for 60 minutes | Two people need time, and money leaves within minutes. One analyst can start this hold, so it ends by itself | Setting in code |
+| 33 | Cutting a vendor off revokes its key first and tells the bank's gateway second | The cut must work even if the gateway cannot be reached; the case shows if it was not told | None needed |
+| 34 | `payment_decisions` was added to the planned tables | Held payments need a queue, a person's answer and a record | Medium |
 
 Tables beyond the blueprint's 26: user_tokens, audit_chain_heads, suppression_rules, report_schedules, kev_catalog, vuln_advisories, threat_indicators,
-feed_status, demo_inquiries, sso_connections, webauthn_credentials, soar_actions, scan_agents.
+feed_status, demo_inquiries, sso_connections, webauthn_credentials, soar_actions, scan_agents, payment_decisions.
 
 Sources for the AWS choices: [ECS blue/green with a load balancer](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/alb-resources-for-blue-green.html),
 [Fluent Bit configuration from S3](https://github.com/aws/aws-for-fluent-bit/blob/mainline/use_cases/init-process-for-fluent-bit/README.md).

@@ -73,10 +73,11 @@ export interface IncidentDetail extends Incident { evidence: Evidence[]; timelin
 export interface Member { user_id: string; email: string; full_name: string; status: string; mfa_enabled: boolean; last_login_at: string | null; roles: string[] }
 export interface Members { members: Member[]; pending_invites: { membership_id: string; email: string; full_name: string; roles: string[]; expires_at: string }[] }
 export interface Notification { id: string; title: string; priority: string; body_preview: string | null; deep_link: string | null; read_at: string | null; created_at: string; source_type: string }
+export interface PaymentPolicy { step_up_amount: number; hold_amount: number; cooldown_hours: number; max_transfers_per_hour: number; step_up_score: number; hold_score: number; on_timeout: "allow" | "step_up" | "hold" }
 export interface Organisation {
   id: string; name: string; slug: string; industry_type: string; plan_tier: string; status: string; default_timezone: string; event_retention_days: number; audit_retention_days: number; created_at: string;
   settings: {
     escalation: { p1_minutes: number; p2_minutes: number }; show_synthetic: boolean; mfa_required_all: boolean; session_timeout_minutes: number;
-    admin_ip_allowlist?: string[]; mask_identifiers_for_auditor?: boolean; llm_brief_enabled?: boolean;
+    admin_ip_allowlist?: string[]; mask_identifiers_for_auditor?: boolean; llm_brief_enabled?: boolean; payment_policy?: Partial<PaymentPolicy>;
   };
 }

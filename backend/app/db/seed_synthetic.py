@@ -107,10 +107,41 @@ async def _seed(org: uuid.UUID, user: uuid.UUID | None) -> dict[str, Any]:
         item["asset_name"] = netbank.name
     transfers.sort(key=lambda t: t["occurred_at"])
     await process_transactions(org, [_wrap(org, t, now) for t in transfers])
+    await _banking(org, now, netbank.id)
     cases = await correlate_org(org)
     await store_snapshot(org)
     await forget(org)
     return {"events": len(events), "transactions": len(transfers), "correlated_cases": len({c["incident_id"] for c in cases if c["incident_id"]})}  # fmt: skip
+
+
+async def _banking(org: uuid.UUID, now: datetime, asset: uuid.UUID) -> None:
+    """Two vendors, a corporate payment whose one-time code was skipped, and a few answers of the payment check."""
+    from app.db.models import VendorPartner
+    from app.modules.bankshield.workflow import process_workflow
+    from app.modules.fraudsense.decisions import store_decisions
+
+    async with db_session(org_id=org) as db:
+        today = now.date()
+        db.add(VendorPartner(id=uuid.uuid4(), organization_id=org, name="Demo payout partner", slug="demo-payout-partner", risk_tier="high", linked_asset_ids=[str(asset)], hourly_payout_cap=2_500_000, hourly_api_cap=5000, active_from_hour=7, active_to_hour=22, sla_attested_at=today - timedelta(days=120), vapt_valid_until=today - timedelta(days=12)))  # fmt: skip
+        db.add(VendorPartner(id=uuid.uuid4(), organization_id=org, name="Demo KYC service", slug="demo-kyc-service", risk_tier="medium", hourly_api_cap=2000, sla_attested_at=today - timedelta(days=30), vapt_valid_until=today + timedelta(days=200)))  # fmt: skip
+
+    def step(kind: str, ref: str, actor: str, minutes: int, device: str, **extra: Any) -> dict[str, Any]:
+        event = {"external_event_id": f"syn_{uuid.uuid4().hex[:20]}", "step_type": kind, "tx_ref": ref, "actor_ref": actor, "account_ref": "corp_demo_4410", "device_fingerprint_hash": device * 64, "source_ip": "198.51.100.40", "occurred_at": (now - timedelta(minutes=minutes)).isoformat(), "is_synthetic": True, **extra}  # fmt: skip
+        return {**_wrap(org, event, now), "kind": "workflow"}
+
+    await process_workflow(org, [
+        step("maker_created", "pay_demo_1001", "corp_demo_maker", 300, "a", amount=240_000, currency="INR"), step("otp_challenge_passed", "pay_demo_1001", "corp_demo_checker", 296, "b"), step("checker_approved", "pay_demo_1001", "corp_demo_checker", 295, "b"),
+        step("maker_created", "pay_demo_1002", "corp_demo_maker", 50, "a", amount=1_850_000, currency="INR"), step("otp_challenge_bypassed", "pay_demo_1002", "corp_demo_checker", 47, "a"), step("checker_approved", "pay_demo_1002", "corp_demo_checker", 46, "a"),
+    ])  # fmt: skip
+    answers = (
+        ("acct_demo_55aa10", "ben_demo_rent", 18_000, "ALLOW", 9.4, []),
+        ("acct_demo_19be04", "ben_demo_new1", 72_000, "STEP_UP_MFA", 31.0, [("PAY_NEW_BENEFICIARY", "Large transfer to a beneficiary that is less than 24 hours old")]),
+        ("corp_demo_4410", "ben_demo_new2", 1_850_000, "HOLD_FOR_REVIEW", 64.0, [("PAY_APPROVAL_WARNING", "The one-time code was skipped shortly before the approval"), ("PAY_NEW_BENEFICIARY", "Large transfer to a beneficiary that is less than 24 hours old")]),
+    )  # fmt: skip
+    await store_decisions(org, [{"event": {
+        "external_tx_ref": "pay_demo_1002" if who.startswith("corp") else f"syn_{uuid.uuid4().hex[:16]}", "account_pseudonym": who, "beneficiary_pseudonym": to, "amount": amount, "currency": "INR", "channel": "imps_api", "decision": decision, "risk_score": score,
+        "reasons": [{"code": c, "reason": r, "effect": decision} for c, r in why], "degraded": False, "latency_ms": 8.5, "evaluation_id": str(uuid.uuid4()), "vendor_id": None, "is_synthetic": True, "decided_at": (now - timedelta(minutes=40)).isoformat(),
+    }} for who, to, amount, decision, score, why in answers])  # fmt: skip
 
 
 def _wrap(org: uuid.UUID, event: dict[str, Any], now: datetime) -> dict[str, Any]:

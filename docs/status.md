@@ -45,6 +45,18 @@ Built on 2 January 2027. Done first, before the payment check, because the vendo
 
 Also fixed: a caller could forge the client certificate header behind the bundled nginx; the audit log filter never matched actions with an underscore.
 
+## Banking defence (TASK-071 to TASK-073, and the rest of TASK-076)
+
+| Part | Status | Proof |
+|---|---|---|
+| Payment check before release, with a second step, a hold and a person's answer | Done | test_banking: new beneficiary, drain, hold and release |
+| Answer within 50 ms (95 of 100) | Done on one machine, in process | test_banking: answers within 50 ms. Not yet measured over a network or on AWS |
+| Corporate approvals: same person, same device, missing or skipped code, silent account, fresh limit change | Done | test_banking: maker-checker, CORR-011 and CORR-012 |
+| Vendors: limits, working hours, pause, cut-off by two people | Done | test_banking: vendors. The gateway call was tested with a stand-in only |
+| Screens | Done | payments.test; axe on every screen |
+
+The rules' thresholds are sensible starting points, not measured on a real bank's data.
+
 ## Requirements and proof
 
 Backend tests are in `backend/tests`, browser tests (`.spec`) in `frontend/tests/e2e`. Commands and measurements: [testing](testing.md).

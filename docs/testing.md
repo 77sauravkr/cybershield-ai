@@ -18,6 +18,7 @@
 |---|---|
 | Sending events, 95th percentile 80 ms or less | 31 ms at 502 events a second |
 | Dashboards 300 ms or less with 100 people | 32 ms |
+| Payment check within 50 ms | 7.7 ms (95%), 3.6 ms (median), 600 payments one after another over HTTP on a laptop, 2 January 2027. One of them took 281 ms. Not yet run with parallel load or on AWS |
 | Alert on screen within 5 s | 0.03 s from the API to 100 browsers |
 | Detection speed of one worker | 625 events a second; 532 in an attack storm |
 | Kafka path over 5,000 a second | 42,000 published and 116,000 read a second. This is the queue alone; detection at that rate needs about ten workers |

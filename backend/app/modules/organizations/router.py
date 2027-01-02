@@ -41,6 +41,7 @@ from app.db.models import (
 from app.db.session import db_session, set_context
 from app.modules.auth.schemas import Strict
 from app.modules.auth.service import issue_email_token, sign_out_everywhere
+from app.modules.fraudsense.sync import PaymentPolicy
 from app.modules.notifications.email import send_account_email
 from app.workers.dispatch import enqueue
 
@@ -75,6 +76,7 @@ class OrgSettingsIn(Strict):
     mask_identifiers_for_auditor: bool | None = None
     llm_brief_enabled: bool | None = None
     escalation: EscalationPolicy | None = None
+    payment_policy: PaymentPolicy | None = None
 
     @field_validator("admin_ip_allowlist")
     @classmethod
@@ -208,7 +210,7 @@ async def patch_org(org_id: uuid.UUID, body: OrgPatch, p: Allow("org:update"), d
             setattr(organisation, key, value)
     if body.settings:
         new = body.settings.model_dump(exclude_unset=True, exclude_none=True)
-        guards = {"admin_ip_allowlist": [], "mfa_required_all": False}
+        guards = {"admin_ip_allowlist": [], "mfa_required_all": False, "payment_policy": PaymentPolicy().model_dump()}
         if any(k in new and new[k] != (before["settings"] or {}).get(k, unset) for k, unset in guards.items()):
             check_fresh_mfa(p)
         if new.get("admin_ip_allowlist") and not ip_allowed(client_ip.get(), new["admin_ip_allowlist"]):

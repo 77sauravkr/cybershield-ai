@@ -1,4 +1,4 @@
-import { Activity, Bell, Boxes, Bug, Building2, FileText, Gauge, KeyRound, Network, Plug, Radar, ScrollText, ServerCog, ShieldCheck, Siren, Users, Webhook, type LucideIcon } from "lucide-react";
+import { Activity, Bell, Boxes, Bug, Building2, FileText, Gauge, Handshake, KeyRound, Network, Plug, Radar, ScrollText, ServerCog, ShieldCheck, Siren, Users, Webhook, type LucideIcon } from "lucide-react";
 
 export interface NavItem { path: string; label: string; icon: LucideIcon; permission?: string }
 
@@ -15,7 +15,7 @@ export const NAV: { group: string; items: NavItem[] }[] = [
   },
   {
     group: "Intelligence and response",
-    items: [{ path: "/intelligence", label: "Intelligence Hub", icon: Network, permission: "intelligence:read" }, { path: "/incidents", label: "Incidents", icon: Siren, permission: "incidents:read" }, { path: "/assets", label: "Assets & ASM", icon: Boxes, permission: "assets:read" }],
+    items: [{ path: "/intelligence", label: "Intelligence Hub", icon: Network, permission: "intelligence:read" }, { path: "/incidents", label: "Incidents", icon: Siren, permission: "incidents:read" }, { path: "/vendors", label: "Vendors", icon: Handshake, permission: "vendors:read" }, { path: "/assets", label: "Assets & ASM", icon: Boxes, permission: "assets:read" }],
   },
   {
     group: "Governance",

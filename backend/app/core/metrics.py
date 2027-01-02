@@ -13,6 +13,9 @@ ALERTS_RAISED = Counter("alerts_raised_total", "New alerts", ["engine", "severit
 PIPELINE_LATENCY = Histogram(
     "pipeline_latency_seconds", "Ingest to alert evaluation latency", buckets=(0.1, 0.25, 0.5, 1, 2, 5, 15, 60)
 )
+PAYMENT_CHECK = Histogram(
+    "payment_check_seconds", "Time to answer a payment check", ["decision", "degraded"], buckets=(0.005, 0.01, 0.02, 0.03, 0.05, 0.1, 0.25)
+)
 STREAM_LAG = Gauge("stream_consumer_lag", "Undelivered plus pending stream messages", ["stream"])
 ML_LATENCY = Histogram(
     "ml_inference_seconds", "Model inference latency", ["engine"], buckets=(0.002, 0.005, 0.01, 0.025, 0.05, 0.1)

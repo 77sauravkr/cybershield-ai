@@ -12,6 +12,7 @@ from app.core.config import get_settings
 from app.core.redis import get_redis
 
 EVENTS, TRANSACTIONS, DLQ = "stream:events:ingest", "stream:tx:ingest", "stream:events:dlq"
+PAYMENTS = "stream:payments:ingest"  # payment decisions, corporate approval steps and vendor signals
 
 
 @dataclass

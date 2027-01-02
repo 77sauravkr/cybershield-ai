@@ -12,6 +12,7 @@ import { AlertTable } from "@/features/alerts/AlertTable";
 import { useApi, useFilters, useList } from "@/hooks/useApi";
 import { query } from "@/services/api";
 import type { Alert, RuleHit, SecurityEvent } from "@/types";
+import { Approvals } from "./Approvals";
 
 interface Summary {
   velocity: { time: string; success: number; failed: number }[]; impossible_travel: Alert[];
@@ -23,12 +24,13 @@ const BS_RULES = [
   ["BS_IMPOSSIBLE_TRAVEL", "Impossible travel"], ["BS_BRUTE_FORCE_ACCOUNT", "Brute force"], ["BS_CREDENTIAL_STUFFING_IP", "Credential stuffing"], ["BS_SUCCESS_AFTER_BURST", "Success after failures"],
   ["BS_UNSEEN_DEVICE_HIGH_RISK", "New device"], ["BS_DEVICE_FANOUT", "One device, many accounts"], ["BS_MALICIOUS_IP", "Known bad address"], ["BS_SESSION_HIJACK_INDICATOR", "Session hijack signs"],
   ["BS_MFA_DISABLED", "Two-step turned off"], ["BS_NO_MFA_PRIVILEGED_ASSET", "No two-step on a critical system"], ["BS_RISKY_PROFILE_CHANGE", "Risky profile change"],
+  ["BS_MC_SAME_PERSON", "Same person made and approved"], ["BS_MC_SAME_DEVICE", "Made and approved on one device"], ["BS_MC_OTP_BYPASSED", "One-time code skipped"], ["BS_MC_NO_OTP", "One-time code missing"], ["BS_MC_DORMANT_PAYOUT", "Silent account pays out"], ["BS_MC_CHANGE_BEFORE_PAYOUT", "Limit changed before payout"],
 ].map(([value, label]) => ({ value, label }));
 
 export default function BankShieldPage() {
   const f = useFilters(["window", "actor", "source_ip", "result", "tab"] as const);
   const window = ["24h", "7d", "30d"].includes(f.values.window) ? f.values.window : "7d";
-  const tab = (f.values.tab || (f.values.actor ? "logins" : "alerts")) as "alerts" | "logins";
+  const tab = (f.values.tab || (f.values.actor ? "logins" : "alerts")) as "alerts" | "approvals" | "logins";
   const summary = useApi<Summary>(`/bankshield/summary?window=${window}`, { refetchInterval: 60_000, placeholderData: (o) => o });
   const actors = useApi<Actor[]>("/bankshield/risk-scores?limit=8");
   const [travel, setTravel] = useState<Alert | null>(null);
@@ -49,8 +51,8 @@ export default function BankShieldPage() {
         ]} />}</Loaded></Card>
       </div>
       <div className="card mt-4">
-        <Tabs label="BankShield lists" value={tab} onChange={(t) => f.set("tab", t)} tabs={[{ id: "alerts", label: "Alert queue" }, { id: "logins", label: "Sign-in log" }]} />
-        <div role="tabpanel" aria-label={tab === "alerts" ? "Alert queue" : "Sign-in log"}>{tab === "alerts" ? <AlertTable path="/bankshield/alerts" facets={[{ name: "rule_code", label: "Rule", options: BS_RULES }]} empty={<IngestHelp />} /> : <Logins />}</div>
+        <Tabs label="BankShield lists" value={tab} onChange={(t) => f.set("tab", t)} tabs={[{ id: "alerts", label: "Alert queue" }, { id: "approvals", label: "Corporate approvals" }, { id: "logins", label: "Sign-in log" }]} />
+        <div role="tabpanel" aria-label={{ alerts: "Alert queue", approvals: "Corporate approvals", logins: "Sign-in log" }[tab]}>{tab === "alerts" ? <AlertTable path="/bankshield/alerts" facets={[{ name: "rule_code", label: "Rule", options: BS_RULES }]} empty={<IngestHelp />} /> : tab === "approvals" ? <Approvals /> : <Logins />}</div>
       </div>
       {travel && <AlertDrawer alert={travel} onClose={() => setTravel(null)} />}
     </>

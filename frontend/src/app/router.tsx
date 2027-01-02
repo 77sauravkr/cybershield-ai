@@ -96,6 +96,7 @@ export const router = createBrowserRouter([
             { path: "/auditor", element: page(() => import("@/features/auditor/AuditorPage")) },
             { path: "/intelligence", element: page(() => import("@/features/intelligence/IntelligencePage")) },
             { path: "/incidents/:incidentId?", element: page(() => import("@/features/incidents/IncidentsPage")) },
+            { path: "/vendors", element: page(() => import("@/features/vendors/VendorsPage")) },
             { path: "/assets", element: page(() => import("@/features/assets/AssetsPage")) },
             { path: "/reports", element: page(() => import("@/features/reports/ReportsPage")) },
             { path: "/notifications", element: page(() => import("@/features/notifications/NotificationsPage")) },

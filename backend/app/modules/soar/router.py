@@ -13,12 +13,12 @@ from sqlalchemy import select
 
 from app.core.audit import audit
 from app.core.context import envelope, utcnow
-from app.core.deps import Allow, TenantDb, check_fresh_mfa
+from app.core.deps import Allow, TenantDb, check_fresh_mfa, invalidate_policy
 from app.core.exceptions import ApiError, forbidden, invalid, not_found
 from app.core.pagination import paginate
 from app.core.privacy_filter import find_violation
 from app.core.ssrf_guard import SsrfBlocked
-from app.db.models import Incident, IncidentEvidence, Integration, SoarAction
+from app.db.models import Incident, IncidentEvidence, Integration, SoarAction, VendorPartner
 from app.db.session import db_session
 from app.modules.auth.schemas import Strict
 from app.modules.notifications.delivery import post_webhook
@@ -29,8 +29,10 @@ PLAYBOOKS = {
     "revoke_sessions": ("End all sessions of an account", "account"), "disable_account": ("Disable an account", "account"),
     "force_password_reset": ("Force a password reset", "account"), "block_ip": ("Block an address at the edge", "ip"),
     "hold_transfers": ("Hold transfers from an account for review", "account"), "rotate_api_key": ("Rotate an API key", "key id"),
+    "suspend_vendor_channel": ("Cut off a vendor", "vendor"),
 }  # fmt: skip
 TTL_HOURS = 4
+VENDOR = "suspend_vendor_channel"  # asked for on the vendor's own page, where the payments are held meanwhile
 
 
 class ActionIn(Strict):
@@ -47,12 +49,12 @@ class DecisionIn(Strict):
 
 
 def view(a: SoarAction) -> dict[str, Any]:
-    return {"id": str(a.id), "incident_id": str(a.incident_id), "integration_id": str(a.integration_id) if a.integration_id else None, "playbook": a.playbook, "playbook_label": PLAYBOOKS[a.playbook][0], "target_ref": a.target_ref, "justification": a.justification, "status": a.status, "requested_by": str(a.requested_by), "decided_by": str(a.decided_by) if a.decided_by else None, "decided_at": a.decided_at, "executed_at": a.executed_at, "result": a.result_json, "expires_at": a.expires_at, "created_at": a.created_at}  # fmt: skip
+    return {"id": str(a.id), "incident_id": str(a.incident_id), "integration_id": str(a.integration_id) if a.integration_id else None, "playbook": a.playbook, "playbook_label": PLAYBOOKS[a.playbook][0], "target_ref": a.target_ref, "target_label": a.result_json.get("vendor") or a.target_ref, "justification": a.justification, "status": a.status, "requested_by": str(a.requested_by), "decided_by": str(a.decided_by) if a.decided_by else None, "decided_at": a.decided_at, "executed_at": a.executed_at, "result": a.result_json, "expires_at": a.expires_at, "created_at": a.created_at}  # fmt: skip
 
 
 @router.get("/playbooks")
 async def playbooks(_: Allow("incidents:read")):
-    return envelope([{"code": k, "label": v[0], "target": v[1]} for k, v in PLAYBOOKS.items()])
+    return envelope([{"code": k, "label": v[0], "target": v[1]} for k, v in PLAYBOOKS.items() if k != VENDOR])
 
 
 @router.get("/actions")
@@ -68,7 +70,7 @@ async def listing(_: Allow("incidents:read"), db: TenantDb, incident_id: uuid.UU
 
 @router.post("/actions", status_code=201)
 async def request(body: ActionIn, p: Allow("soar:request"), db: TenantDb):
-    if body.playbook not in PLAYBOOKS:
+    if body.playbook not in PLAYBOOKS or body.playbook == VENDOR:
         raise invalid("Unknown playbook.", field="playbook")
     if find_violation(f"{body.target_ref} {body.justification}"):
         raise ApiError(422, "PII_PCI_DATA_PROHIBITED", "Do not include card numbers.")
@@ -114,7 +116,12 @@ async def decide(action_id: uuid.UUID, body: DecisionIn, p: Allow("soar:approve"
     if row.requested_by == p.user_id:
         raise forbidden("A different person must approve this action.", "FOUR_EYES_REQUIRED")
     row.status, row.decided_by, row.decided_at = "approved" if body.decision == "approve" else "rejected", p.user_id, utcnow()  # fmt: skip
-    row.result_json = {"note": body.note}
+    row.result_json = {**row.result_json, "note": body.note}
+    if row.playbook == VENDOR and row.status == "rejected":
+        from app.modules.vendors.service import lift
+
+        if vendor := await db.get(VendorPartner, uuid.UUID(row.target_ref), with_for_update=True):
+            await lift(db, vendor)
     await audit(db, f"soar.action.{row.status}", "soar_action", row.id, **p.actor, details={"playbook": row.playbook, "target": row.target_ref, "note": body.note})  # fmt: skip
     await db.commit()  # the approval is on record before anything outside is touched
     if row.status == "approved":
@@ -128,17 +135,28 @@ async def execute(org_id: uuid.UUID, action_id: uuid.UUID) -> None:
         row = await db.get(SoarAction, action_id, with_for_update=True)
         if row.status != "approved":
             return
-        sink = await db.get(Integration, row.integration_id)
-        error = None
+        sink = await db.get(Integration, row.integration_id) if row.integration_id else None
+        error, extra = None, {}
+        if row.playbook == VENDOR:
+            from app.modules.vendors.service import suspend
+
+            extra = await suspend(db, row)
+            key_hash = extra.pop("key_hash")
+            await db.commit()  # cut off here first; the gateway call below may be slow or fail
+            await invalidate_policy(key_hash=key_hash)
+            row = await db.get(SoarAction, action_id, with_for_update=True)
         try:
+            if sink is None:
+                raise SsrfBlocked("no containment webhook is connected, so the bank's gateway was not told")
             if sink.status in ("deleted", "disabled"):
                 raise SsrfBlocked("the integration is switched off")
             # `idempotency_key` lets the receiver ignore a repeat; we never retry an action by ourselves.
-            code = await post_webhook(sink, {"type": "containment_action", "idempotency_key": str(row.id), "action": row.playbook, "target_ref": row.target_ref, "incident_id": str(row.incident_id), "approved_at": row.decided_at.isoformat()})  # fmt: skip
+            code = await post_webhook(sink, {"type": "containment_action", "idempotency_key": str(row.id), "action": row.playbook, "target_ref": row.target_ref, "incident_id": str(row.incident_id), "approved_at": row.decided_at.isoformat(), **({"vendor": extra["vendor"]} if extra else {})})  # fmt: skip
             error = f"HTTP {code}" if code >= 300 else None
         except (SsrfBlocked, httpx.HTTPError, httpcore.NetworkError, httpcore.TimeoutException, OSError) as exc:
             error = f"{type(exc).__name__}: {exc}"[:200]
-        row.status, row.executed_at = "executed" if error is None else "failed", utcnow()
-        row.result_json = json.loads(json.dumps({**row.result_json, "error": error}))
-        db.add(IncidentEvidence(organization_id=org_id, incident_id=row.incident_id, evidence_type="containment", title=f"{'Done' if error is None else 'Failed'}: {PLAYBOOKS[row.playbook][0]} ({row.target_ref})"[:200], description=error, metadata_json={"action_id": str(row.id)}))  # fmt: skip
+        done = error is None or bool(extra)  # a vendor is cut off on our side even if the gateway did not hear of it
+        row.status, row.executed_at = "executed" if done else "failed", utcnow()
+        row.result_json = json.loads(json.dumps({**row.result_json, **extra, "error": error}))
+        db.add(IncidentEvidence(organization_id=org_id, incident_id=row.incident_id, evidence_type="containment", title=f"{'Done' if done else 'Failed'}: {PLAYBOOKS[row.playbook][0]} ({extra.get('vendor') or row.target_ref})"[:200], description=error, metadata_json={"action_id": str(row.id)}))  # fmt: skip
         await audit(db, f"soar.action.{row.status}", "soar_action", row.id, org_id=org_id, actor_type="system", details={"error": error})  # fmt: skip

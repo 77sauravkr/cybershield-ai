@@ -19,6 +19,7 @@ from app.ml.feature_extractor import LABELS, fraud_features, near_threshold
 from app.ml.inference import explain
 from app.ml.registry import serving
 from app.ml.rules_hybrid import RuleHit, context_score, hybrid_score, severity_for
+from app.modules.fraudsense import state
 from app.modules.fraudsense.rules import evaluate_rules
 from app.modules.intelligence_hub.alerts import after_alerts, publish_live, raise_alert
 
@@ -94,7 +95,7 @@ async def process_transactions(org_id: uuid.UUID, bodies: list[dict[str, Any]]) 
         tx["at"] = min(datetime.fromisoformat(tx["occurred_at"]), received + timedelta(minutes=5))
         items.append(tx)
     items.sort(key=lambda t: t["at"])
-    raised, live, handled = [], [], 0
+    raised, live, stored, handled = [], [], [], 0
     async with db_session(org_id=org_id) as db:
         history = await _histories(db, {t["account_pseudonym"] for t in items}, items[0]["at"])
         payers = await _payers(db, {t["beneficiary_pseudonym"] for t in items if t.get("beneficiary_pseudonym")}, items[0]["at"])  # fmt: skip
@@ -113,6 +114,7 @@ async def process_transactions(org_id: uuid.UUID, bodies: list[dict[str, Any]]) 
             if created.first() is None:
                 continue
             handled += 1
+            stored.append({"account": account, "beneficiary": beneficiary, "amount": amount, "channel": tx["channel"], "ref": tx["external_tx_ref"], "at": at})
             earlier = [h for h in history[account] if h[0] <= at]
             fan_in = 0
             if beneficiary:
@@ -159,6 +161,7 @@ async def process_transactions(org_id: uuid.UUID, bodies: list[dict[str, Any]]) 
                     raised.append(alert)
                 live.append({"id": str(tx_id), "source_engine": "fraudsense", "event_category": "financial_transaction", "event_type": "transaction_anomaly", "severity": severity_for(score), "actor_ref": account, "occurred_at": at, "risk_score": score, "is_synthetic": bool(tx.get("is_synthetic")), "normalized_attributes": {"amount": amount, "currency": tx["currency"], "channel": tx["channel"]}})  # fmt: skip
             history[account].append((at, amount, tx["channel"]))
+    await state.remember(org_id, stored)
     EVENTS_PROCESSED.labels("fraudsense").inc(handled)
     for body in bodies:
         PIPELINE_LATENCY.observe(max(0.0, (utcnow() - datetime.fromisoformat(body["received_at"])).total_seconds()))

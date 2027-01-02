@@ -1,5 +1,6 @@
 """Which model version serves traffic. The database decides; the files are verified against the registered digest."""
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -79,11 +80,33 @@ async def serving(engine: str) -> Serving:
     async with db_session() as db:
         rows = (await db.execute(select(ModelVersion).where(ModelVersion.engine == engine, ModelVersion.deployment_stage.in_(["production", "shadow", "canary"])))).scalars().all()  # fmt: skip
     champion = next((r for r in rows if r.deployment_stage == "production"), None)
-    model = _load(champion) if champion else None
-    shadows = [(r.id, m) for r in rows if r.deployment_stage != "production" and (m := _load(r))]
+    model = await asyncio.to_thread(_load, champion) if champion else None
+    shadows = [(r.id, m) for r in rows if r.deployment_stage != "production" and (m := await asyncio.to_thread(_load, r))]
     result = Serving(model, champion.id if champion and model else None, shadows)
     _cache[engine] = (time.monotonic(), result)
     return result
+
+
+_refreshing: dict[str, "asyncio.Task[Serving]"] = {}
+
+
+def ready(engine: str) -> Serving | None:
+    """For callers that cannot wait: whatever is loaded now, even if a little old. A refresh runs in the background.
+
+    The first load reads files and takes about a second, so until it is done the answer is None and rules decide alone."""
+    cached = _cache.get(engine)
+    if cached is None or time.monotonic() - cached[0] >= 30:
+        task = _refreshing.get(engine)
+        if task is None or task.done():
+            _refreshing[engine] = asyncio.get_running_loop().create_task(serving(engine))
+    return cached[1] if cached else None
+
+
+async def warm_up(engine: str) -> None:
+    """At start, so that the first payment check finds the model in memory."""
+    models = await serving(engine)
+    if models.champion:
+        await asyncio.to_thread(models.champion.predict, dict.fromkeys(models.champion.features, 0.0))
 
 
 def reset_cache() -> None:

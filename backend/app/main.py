@@ -41,6 +41,7 @@ from app.modules.organizations.router import router as organizations
 from app.modules.reports.router import router as reports
 from app.modules.securebank_auditor.router import router as auditor
 from app.modules.soar.router import router as soar
+from app.modules.vendors.router import router as vendors
 
 log = logging.getLogger("cybershield.api")
 VERSION = "1.0.0"
@@ -48,10 +49,11 @@ VERSION = "1.0.0"
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    from app.ml.registry import register_bundled_models
+    from app.ml.registry import register_bundled_models, warm_up
 
     try:
         await register_bundled_models()
+        await warm_up("fraudsense")
     except Exception:  # the API must still answer health checks while the database comes up
         log.exception("model_registration_failed")
     yield
@@ -93,11 +95,11 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware, allow_origins=[settings.frontend_origin], allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-        allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "X-Correlation-ID", "X-API-Key"],
+        allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "X-Correlation-ID", "X-API-Key", "X-CyberShield-Timestamp", "X-CyberShield-Nonce", "X-CyberShield-Signature"],
         expose_headers=["X-Correlation-ID", "X-RateLimit-Remaining", "Retry-After", "Content-Disposition"],
     )  # fmt: skip
     app.add_middleware(PlatformMiddleware)
-    for router in (auth, passkeys, sso, organizations, assets, bankshield, leakwatch, api_guardian, fraudsense, auditor, intelligence, incidents, soar, reports, integrations, notifications, admin, agents, ws_router):  # fmt: skip
+    for router in (auth, passkeys, sso, organizations, assets, bankshield, leakwatch, api_guardian, fraudsense, auditor, intelligence, incidents, soar, vendors, reports, integrations, notifications, admin, agents, ws_router):  # fmt: skip
         app.include_router(router)
 
     @app.get("/api/v1/health", tags=["platform"])

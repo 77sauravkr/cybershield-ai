@@ -34,13 +34,15 @@ PERMISSIONS: dict[str, str] = {
     "reports:write": "Generate and schedule reports",
     "integrations:read": "View integration status",
     "integrations:write": "Configure integrations",
+    "vendors:read": "View vendors and their limits",
+    "vendors:write": "Add and change vendors",
     "notifications:policy": "Change tenant escalation policy",
     "audit:read": "View the audit log",
     "platform:admin": "Operate the platform console",
 }
 
 _READ = {
-    "org:read", "assets:read", "bankshield:read", "leakwatch:read", "api_guardian:read", "fraudsense:read",
+    "vendors:read",     "org:read", "assets:read", "bankshield:read", "leakwatch:read", "api_guardian:read", "fraudsense:read",
     "auditor:read", "intelligence:read", "incidents:read", "reports:read",
 }  # fmt: skip
 _TENANT = set(PERMISSIONS) - {"platform:admin"}
@@ -54,7 +56,7 @@ ROLES: dict[str, tuple[str, str, set[str]]] = {
         | {
             "org:update", "members:read", "members:write", "assets:tag", "assets:write", "domains:manage",
             "leakwatch:manage", "api_guardian:write", "api_guardian:scan", "auditor:scan", "integrations:read",
-            "integrations:write", "notifications:policy", "reports:write",
+            "integrations:write", "notifications:policy", "reports:write", "vendors:write",
         },
     ),
     "security_lead": (
@@ -76,7 +78,7 @@ ROLES: dict[str, tuple[str, str, set[str]]] = {
         "Reviews transaction anomalies.",
         {
             "org:read", "assets:read", "fraudsense:read", "fraudsense:review", "intelligence:read", "incidents:read",
-            "incidents:write", "reports:read", "alerts:triage",
+            "incidents:write", "reports:read", "alerts:triage", "vendors:read",
         },
     ),
     "auditor_readonly": (

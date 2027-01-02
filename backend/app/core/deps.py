@@ -42,6 +42,7 @@ class Principal:
     mfa_at: int | None = None  # when the second step was last checked, in seconds since 1970
     key_id: uuid.UUID | None = None
     session_family: str | None = None
+    vendor: dict[str, Any] | None = None  # set when the key belongs to an outside vendor
     org_settings: dict[str, Any] = field(default_factory=dict)
     is_platform_admin: bool = False
 
@@ -62,7 +63,7 @@ class Principal:
 async def invalidate_policy(org_id: Any = None, user_id: Any = None, key_hash: str | None = None) -> None:
     redis = get_redis()
     if key_hash:
-        await redis.delete(f"key_policy_2:{key_hash}")
+        await redis.delete(f"key_policy_3:{key_hash}")
     if org_id and user_id:
         await redis.delete(f"policy:{org_id}:{user_id}")
     elif org_id:
@@ -155,8 +156,11 @@ async def check_key_limits(info: dict[str, Any], request: Request) -> None:
 
 
 async def resolve_api_key(raw: str, request: Request) -> Principal:
+    from app.modules.vendors.runtime import count_call
+    from app.modules.vendors.service import find_for_key, snapshot
+
     digest = sha256_hex(raw)
-    cached = await get_redis().get(f"key_policy_2:{digest}")
+    cached = await get_redis().get(f"key_policy_3:{digest}")
     if cached:
         info = json.loads(cached)
     else:
@@ -166,6 +170,7 @@ async def resolve_api_key(raw: str, request: Request) -> Principal:
         if row is not None and row.status == "active":
             async with db_session(org_id=row.organization_id) as db:
                 organisation = await db.get(Organization, row.organization_id)
+                vendor = await find_for_key(db, row.id)
             info = {
                 "org": str(row.organization_id), "id": str(row.id), "scopes": row.config_json.get("scopes", []),
                 "status": organisation.status if organisation else None,
@@ -173,19 +178,22 @@ async def resolve_api_key(raw: str, request: Request) -> Principal:
                 "cidrs": row.allowed_cidrs, "expires_at": row.expires_at.isoformat() if row.expires_at else None,
                 "cert": row.cert_fingerprint_sha256, "signed": row.require_signature,
                 "secret": base64.b64encode(row.encrypted_credentials or b"").decode(),  # still encrypted
+                "vendor": snapshot(vendor, organisation.default_timezone) if vendor else None,
             }  # fmt: skip
-        await get_redis().set(f"key_policy_2:{digest}", json.dumps(info), ex=POLICY_TTL)
+        await get_redis().set(f"key_policy_3:{digest}", json.dumps(info), ex=POLICY_TTL)
     if not info:
         raise ApiError(401, "INVALID_API_KEY", "The API key is not valid or was revoked.")
     try:
         await check_key_limits(info, request)
     except ApiError as exc:
         raise await _refuse_key(info, exc) from None
+    if info["vendor"]:
+        await count_call(info["org"], info["vendor"])
     if info["status"] not in ("active", "sandbox"):
         raise forbidden("This organisation is suspended.", "ORG_SUSPENDED")
     return Principal(
         kind="api_key", org_id=uuid.UUID(info["org"]), permissions=set(info["scopes"]), key_id=uuid.UUID(info["id"]),
-        org_settings=info["settings"],
+        org_settings=info["settings"], vendor=info["vendor"],
     )  # fmt: skip
 
 

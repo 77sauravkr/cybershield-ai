@@ -3,22 +3,30 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Query, Request, Response
 from pydantic import Field, field_validator, model_validator
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert
 
 from app.core.audit import audit, audit_now
 from app.core.context import current_correlation_id, envelope, utcnow
-from app.core.deps import Allow, TenantDb
+from app.core.deps import Allow, TenantDb, check_fresh_mfa
 from app.core.event_bus import TRANSACTIONS, get_bus
 from app.core.exceptions import ApiError, not_found
 from app.core.metrics import EVENTS_INGESTED
 from app.core.pagination import paginate
 from app.core.privacy_filter import find_violation, reject
 from app.core.rate_limit import enforce
-from app.db.models import ModelPrediction, ThreatAlert, TransactionMetadata
+from app.db.models import (
+    BeneficiaryCooldown,
+    ModelPrediction,
+    PaymentDecision,
+    ThreatAlert,
+    TransactionMetadata,
+    VendorPartner,
+)
 from app.modules.auth.schemas import Strict
-from app.modules.fraudsense import service, simulator
+from app.modules.fraudsense import service, simulator, state, sync
 
 router = APIRouter(prefix="/api/v1/fraudsense", tags=["fraudsense"])
 Limit = Annotated[int, Query(ge=1, le=100)]
@@ -182,3 +190,144 @@ async def feedback(case_id: uuid.UUID, body: FeedbackIn, p: Allow("fraudsense:re
     await db.execute(update(ThreatAlert).where(ThreatAlert.source_engine == "fraudsense", ThreatAlert.evidence_event_ids.contains([str(case_id)]), ThreatAlert.status.in_(["open", "acknowledged"])).values(status=status))  # fmt: skip
     await audit(db, "fraudsense.case.feedback", "transaction", case_id, **p.actor, details={"before": before, "disposition": body.disposition, "rationale": body.rationale})  # fmt: skip
     return envelope(view(row))
+
+
+# --- before the payment leaves --------------------------------------------------------------------------------------
+class PaymentIn(TransactionIn):
+    step_up_completed: bool = False  # the customer passed a second factor for this payment
+    is_synthetic: bool = False
+
+
+class ResolveIn(Strict):
+    outcome: Literal["released", "rejected"]
+    note: str = Field(min_length=10, max_length=2000)
+
+
+class BlockIn(Strict):
+    beneficiary_ref: str = Field(min_length=1, max_length=128)
+    account_ref: str = Field(default=state.ANY_ACCOUNT, min_length=1, max_length=128)
+    until: datetime | None = None
+    reason: str = Field(min_length=5, max_length=500)
+
+    @field_validator("until")
+    @classmethod
+    def ahead(cls, value: datetime | None) -> datetime | None:
+        if value and (value.tzinfo is None or value <= datetime.now(UTC)):
+            raise ValueError("Choose a time in the future, with a timezone")
+        return value
+
+
+@router.post("/evaluate-sync")
+async def evaluate_sync(request: Request, body: PaymentIn, p: Allow("fraudsense:ingest"), response: Response, later: BackgroundTasks):
+    """Ask before releasing a payment. Send the same reference again with `step_up_completed` after the customer's second factor."""
+    if found := find_violation(await request.json()):
+        await audit_now("security.pii_rejected", "ingestion", None, **p.actor, details={"field": found[0], "kind": found[1]})
+        raise reject(found[1], found[0], "PII_PCI_DATA_PROHIBITED")
+    await enforce(f"fs_sync:{p.org_id}", 500 * 60 if p.org_settings.get("high_volume") else 2000, 60, response)
+    tx = body.model_dump(mode="json") | {"at": sync.moment(body.occurred_at)}
+    answer, cold = await sync.evaluate(p.org_id, p.org_settings, tx, p.vendor)
+    if cold:  # have the account ready for next time
+        later.add_task(state.load, p.org_id, body.account_pseudonym, body.beneficiary_pseudonym)
+    return envelope({"external_tx_ref": body.external_tx_ref, **answer})
+
+
+def decision_view(d: PaymentDecision, vendor: str | None = None) -> dict[str, Any]:
+    return {
+        "id": str(d.id), "external_tx_ref": d.external_tx_ref, "account_pseudonym": d.account_pseudonym, "beneficiary_pseudonym": d.beneficiary_pseudonym, "amount": d.amount, "currency": d.currency, "channel": d.channel,
+        "vendor_id": str(d.vendor_id) if d.vendor_id else None, "vendor_name": vendor, "decision": d.decision, "risk_score": d.risk_score, "reasons": d.reasons, "degraded": d.degraded, "latency_ms": d.latency_ms,
+        "resolution": d.resolution, "resolved_at": d.resolved_at, "resolution_note": d.resolution_note, "is_synthetic": d.is_synthetic, "decided_at": d.decided_at,
+    }  # fmt: skip
+
+
+@router.get("/decisions")
+async def decisions(p: Allow("fraudsense:read"), db: TenantDb, state_: Annotated[Literal["waiting", "held", "step_up", "all"], Query(alias="state")] = "waiting", cursor: str | None = None, limit: Limit = 25):  # fmt: skip
+    d = PaymentDecision
+    stmt = select(d)
+    if state_ in ("waiting", "held"):
+        stmt = stmt.where(d.decision == "HOLD_FOR_REVIEW")
+    if state_ == "waiting":
+        stmt = stmt.where(d.resolution.is_(None))
+    if state_ == "step_up":
+        stmt = stmt.where(d.decision == "STEP_UP_MFA")
+    rows, page = await paginate(db, stmt, d.decided_at, d.id, cursor, limit)
+    names = dict((await db.execute(select(VendorPartner.id, VendorPartner.name))).tuples().all())
+    return envelope([decision_view(r, names.get(r.vendor_id)) for r in rows], page)
+
+
+@router.get("/decisions/summary")
+async def decisions_summary(p: Allow("fraudsense:read"), db: TenantDb, hours: Annotated[int, Query(ge=1, le=720)] = 24):
+    d, since = PaymentDecision, utcnow() - timedelta(hours=hours)
+    counts = dict((await db.execute(select(d.decision, func.count()).where(d.decided_at >= since).group_by(d.decision))).tuples().all())  # fmt: skip
+    speed = (await db.execute(select(func.percentile_cont(0.95).within_group(d.latency_ms), func.count().filter(d.degraded)).where(d.decided_at >= since))).one()  # fmt: skip
+    waiting = (await db.execute(select(func.count()).where(d.decision == "HOLD_FOR_REVIEW", d.resolution.is_(None)))).scalar_one()
+    return envelope({"allowed": counts.get("ALLOW", 0), "step_up": counts.get("STEP_UP_MFA", 0), "held": counts.get("HOLD_FOR_REVIEW", 0), "waiting": waiting, "p95_ms": round(speed[0], 1) if speed[0] is not None else None, "incomplete": speed[1]})  # fmt: skip
+
+
+@router.get("/decisions/by-ref/{external_tx_ref}")
+async def decision_by_ref(external_tx_ref: str, p: Allow("fraudsense:ingest"), db: TenantDb):
+    """The bank asks here whether a person has released a held payment."""
+    found = await sync.lookup(p.org_id, external_tx_ref)
+    if found is None:
+        d = (await db.execute(select(PaymentDecision).where(PaymentDecision.external_tx_ref == external_tx_ref))).scalar_one_or_none()
+        if d is None:
+            raise not_found("Payment")
+        effective = {"released": "ALLOW", "rejected": "HOLD_FOR_REVIEW"}.get(d.resolution or "", d.decision)
+        found = {"decision": effective, "risk_score": d.risk_score, "reasons": d.reasons, "degraded": d.degraded, "evaluation_id": str(d.id), "resolution": d.resolution}  # fmt: skip
+    return envelope({"external_tx_ref": external_tx_ref, **found})
+
+
+@router.post("/decisions/{decision_id}/resolve")
+async def resolve(decision_id: uuid.UUID, body: ResolveIn, p: Allow("fraudsense:review"), db: TenantDb):
+    if body.outcome == "released":
+        check_fresh_mfa(p)  # this lets money out
+    d = await db.get(PaymentDecision, decision_id, with_for_update=True)
+    if d is None:
+        raise not_found("Payment")
+    if d.decision != "HOLD_FOR_REVIEW":
+        raise ApiError(409, "NOT_HELD", "This payment is not on hold.")
+    if d.resolution:
+        raise ApiError(409, "ALREADY_DECIDED", f"This payment was already {d.resolution}.")
+    d.resolution, d.resolved_by, d.resolved_at, d.resolution_note = body.outcome, p.user_id, utcnow(), body.note
+    await audit(db, f"payment.{body.outcome}", "payment_decision", d.id, **p.actor, details={"external_tx_ref": d.external_tx_ref, "amount": d.amount, "currency": d.currency, "note": body.note})  # fmt: skip
+    await db.commit()
+    await sync.resolved(p.org_id, d.external_tx_ref, body.outcome)
+    return envelope(decision_view(d))
+
+
+# --- blocked beneficiaries ------------------------------------------------------------------------------------------
+def block_view(b: BeneficiaryCooldown) -> dict[str, Any]:
+    return {"id": str(b.id), "beneficiary_ref": b.beneficiary_ref, "account_ref": None if b.account_ref == state.ANY_ACCOUNT else b.account_ref, "until": b.cooldown_until, "reason": b.reason, "created_at": b.created_at}  # fmt: skip
+
+
+@router.get("/blocked-beneficiaries")
+async def blocked(p: Allow("fraudsense:read"), db: TenantDb):
+    b = BeneficiaryCooldown
+    rows = (await db.execute(select(b).where((b.cooldown_until.is_(None)) | (b.cooldown_until > utcnow())).order_by(b.created_at.desc()).limit(1000))).scalars()  # fmt: skip
+    return envelope([block_view(r) for r in rows])
+
+
+@router.post("/blocked-beneficiaries", status_code=201)
+async def block(body: BlockIn, p: Allow("fraudsense:review"), db: TenantDb):
+    if find_violation(f"{body.beneficiary_ref} {body.account_ref} {body.reason}"):
+        raise ApiError(422, "PII_PCI_DATA_PROHIBITED", "Use the pseudonym, not a card number.")
+    values = {"cooldown_until": body.until, "reason": body.reason, "created_by": p.user_id, "created_at": utcnow()}
+    stmt = insert(BeneficiaryCooldown).values(id=uuid.uuid4(), organization_id=p.org_id, account_ref=body.account_ref, beneficiary_ref=body.beneficiary_ref, is_blocked=True, **values)  # fmt: skip
+    row = (await db.execute(stmt.on_conflict_do_update(constraint="uq_beneficiary_rule", set_=values).returning(BeneficiaryCooldown))).scalar_one()
+    await audit(db, "payment.beneficiary_blocked", "beneficiary", row.id, **p.actor, details={"beneficiary": body.beneficiary_ref, "account": body.account_ref, "until": body.until, "reason": body.reason})  # fmt: skip
+    data = block_view(row)
+    await db.commit()
+    await state.load_blocks(p.org_id)
+    return envelope(data)
+
+
+@router.delete("/blocked-beneficiaries/{block_id}")
+async def unblock(block_id: uuid.UUID, p: Allow("fraudsense:review"), db: TenantDb):
+    check_fresh_mfa(p)
+    row = await db.get(BeneficiaryCooldown, block_id)
+    if row is None:
+        raise not_found("Entry")
+    await db.delete(row)
+    await audit(db, "payment.beneficiary_unblocked", "beneficiary", block_id, **p.actor, details={"beneficiary": row.beneficiary_ref, "account": row.account_ref})  # fmt: skip
+    await db.commit()
+    await state.load_blocks(p.org_id)
+    return envelope({"deleted": True})

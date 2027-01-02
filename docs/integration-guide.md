@@ -50,6 +50,53 @@ curl -X POST "$BASE/fraudsense/transactions" -H "X-API-Key: $KEY" -H "Content-Ty
 
 Use the same pseudonym for a person in both engines if you want sign-in risk to count towards payment risk. A score is advice for an analyst; the platform never blocks a payment.
 
+A score is advice for an analyst. To get an answer **before** a payment leaves, use the next call.
+
+## Check a payment before you release it
+
+```bash
+curl -X POST "$BASE/fraudsense/evaluate-sync" -H "X-API-Key: $KEY" -H "Content-Type: application/json" -d '{
+  "external_tx_ref": "pay-99812", "account_pseudonym": "acct_71b", "beneficiary_pseudonym": "ben_04c",
+  "amount": 48500, "currency": "INR", "channel": "imps_api", "occurred_at": "2027-01-02T10:16:00+05:30"
+}'
+```
+
+| `decision` | What your gateway does |
+|---|---|
+| `ALLOW` | Release the payment |
+| `STEP_UP_MFA` | Ask the customer for a second factor, then send the **same** request with `"step_up_completed": true` |
+| `HOLD_FOR_REVIEW` | Keep the payment. A person decides in FraudSense AI, Payment checks. Ask `GET /fraudsense/decisions/by-ref/pay-99812` for the outcome: `decision` becomes `ALLOW` once it is released |
+
+- Made to answer within 50 ms, measured in our API. Your network time comes on top, so wait 150 ms at most.
+- **Decide what your gateway does when no answer comes at all** (timeout, `5xx`). We suggest the same rule as ours: ask for a second step from INR 50,000 on and let smaller payments go.
+- `"degraded": true` means that the full check did not finish in time and your organisation's rule for that case was used.
+- The same reference with the same payment gets the same answer. With another amount or account the answer is `409`.
+- Limits, the waiting time for new beneficiaries and the rule for slow checks are under Org Settings, Payment checks.
+- Go on sending settled payments to `/fraudsense/transactions`. They are what the check knows about an account.
+- A hold is a pause for a person. It never states that a payment is fraud.
+
+## Send corporate approval steps
+
+Who made a payment, who approved it, and whether the one-time code was used. Scope `bankshield:ingest`, up to 500 steps in one request.
+
+```bash
+curl -X POST "$BASE/bankshield/workflow-events" -H "X-API-Key: $KEY" -H "Content-Type: application/json" -d '{
+  "events": [{
+    "external_event_id": "wf-1", "step_type": "checker_approved", "tx_ref": "pay-99812", "actor_ref": "corp_checker_2", "account_ref": "corp_4410",
+    "device_fingerprint_hash": "<sha-256>", "source_ip": "203.0.113.7", "amount": 1850000, "currency": "INR", "occurred_at": "2027-01-02T10:15:00+05:30"
+  }]}'
+```
+
+Steps: `maker_created`, `checker_approved`, `otp_challenge_passed`, `otp_challenge_bypassed`, `beneficiary_bulk_added`, `limit_modified` (the last two with `item_count` or `amount`).
+Use the same `tx_ref` as `external_tx_ref` in the payment check: a payment whose approval was broken is then put on hold. "No one-time code" is only reported
+if you send `otp_challenge_passed` steps, because otherwise we cannot know.
+
+## Give a vendor its own key
+
+Make one key for each partner and choose it on the Vendors page. Its calls and payouts are then counted by the hour. Over its limit, or outside its working hours, its payments
+go on hold for 60 minutes. Cutting a vendor off needs two people. Connect a containment webhook under Integrations, and your gateway gets
+`{"type": "containment_action", "action": "suspend_vendor_channel", "vendor": "..."}`; the vendor's key is revoked in any case.
+
 ## Sign your requests
 
 Recommended for banks. A signature stops a captured request from being changed or sent again. Org Settings, Ingestion keys, Change, Create signing secret. First send

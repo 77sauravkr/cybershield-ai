@@ -3,8 +3,8 @@ import { expect, test } from "@playwright/test";
 import { demo, signIn, watch } from "./helpers";
 
 const PAGES = [
-  "/dashboard", "/live", "/bankshield", "/leakwatch", "/api-guardian", "/fraudsense", "/auditor", "/intelligence", "/intelligence?tab=alerts", "/intelligence?tab=rules", "/incidents", "/incidents?tab=board", "/incidents?tab=tasks",
-  "/assets", "/assets?view=tree", "/reports", "/notifications", "/integrations", "/integrations?tab=agents", "/users", "/users?tab=roles", "/settings", "/settings?tab=security", "/settings?tab=sso", "/settings?tab=keys", "/audit-log", "/account",
+  "/dashboard", "/live", "/bankshield", "/bankshield?tab=approvals", "/leakwatch", "/api-guardian", "/fraudsense", "/fraudsense?tab=payments", "/fraudsense?tab=blocked", "/vendors", "/auditor", "/intelligence", "/intelligence?tab=alerts", "/intelligence?tab=rules", "/incidents", "/incidents?tab=board", "/incidents?tab=tasks",
+  "/assets", "/assets?view=tree", "/reports", "/notifications", "/integrations", "/integrations?tab=agents", "/users", "/users?tab=roles", "/settings", "/settings?tab=security", "/settings?tab=payments", "/settings?tab=sso", "/settings?tab=keys", "/audit-log", "/account",
 ];
 const SIZES = [{ name: "desktop", width: 1440, height: 1000 }, { name: "tablet", width: 820, height: 1180 }, { name: "phone", width: 390, height: 844 }];
 
@@ -12,7 +12,7 @@ const SIZES = [{ name: "desktop", width: 1440, height: 1000 }, { name: "tablet",
 const WHO = { desktop: "org_owner", tablet: "security_lead", phone: "security_analyst" } as const;
 for (const size of SIZES) {
   test(`every screen on a ${size.name}: no errors, no sideways scroll, no accessibility violations`, async ({ browser }) => {
-    test.setTimeout(180_000);
+    test.setTimeout(300_000);
     const d = demo();
     const who = WHO[size.name as keyof typeof WHO];
     const context = await browser.newContext({ viewport: size });

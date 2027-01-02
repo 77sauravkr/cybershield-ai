@@ -127,7 +127,7 @@ def find_clusters(signals: list[Signal], assets: AssetMap, only_window: int | No
 
 
 def _match(rule: CorrelationRule, items: list[Signal], window: timedelta) -> list[Signal] | None:
-    fitting = [[s for s in items if s.engine == slot.engine and s.score >= slot.min_score and (not slot.rules or s.rule in slot.rules)] for slot in rule.slots]  # fmt: skip
+    fitting = [[s for s in items if slot.fits(s.engine, s.rule, s.score)] for slot in rule.slots]  # fmt: skip
     if not all(fitting):
         return None
     # Slide back from each signal in turn; keep the newest window in which every slot is filled.

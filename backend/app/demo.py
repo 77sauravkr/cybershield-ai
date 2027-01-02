@@ -35,7 +35,7 @@ ID = r"[0-9a-f-]{36}"
 # Everything that can reach another system, lock others out or store files stays off. New addresses are off until listed here.
 ALLOWED = re.compile(
     rf"(?:auth/(?:demo|refresh|logout|ws-ticket|switch-org)|bankshield/alerts/{ID}|leakwatch/exposures/{ID}|api-guardian/vulnerabilities/{ID}|auditor/findings/{ID}"
-    rf"|fraudsense/(?:analyze|simulate|cases/{ID}/feedback)|intelligence/(?:correlate|alerts/{ID}|investigations/{ID}/summary)"
+    rf"|fraudsense/(?:analyze|simulate|cases/{ID}/feedback|decisions/{ID}/resolve)|intelligence/(?:correlate|alerts/{ID}|investigations/{ID}/summary)"
     rf"|incidents(?:/{ID}/(?:assign|status|severity|close))?|remediation-tasks(?:/{ID})?|reports|notifications/(?:{ID}/read|read-all))"
 )  # fmt: skip
 

@@ -13,7 +13,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 
 interface Entry { id: number; action: string; actor_type: string; actor_name: string | null; resource_type: string; resource_id: string | null; ip_address: string | null; details: Record<string, unknown>; entry_hash: string; occurred_at: string }
 interface Check { valid: boolean; entries_checked: number; last_hash?: string; first_broken_id?: number }
-const AREAS = ["auth", "org", "asset", "alert", "leakwatch", "api_guardian", "fraudsense", "auditor", "intelligence", "incident", "remediation", "soar", "report", "integration", "agent", "sso", "admin"];
+const AREAS = ["auth", "org", "asset", "alert", "leakwatch", "api_guardian", "fraudsense", "auditor", "intelligence", "incident", "remediation", "soar", "payment", "vendor", "report", "integration", "agent", "sso", "admin"];
 
 export default function AuditLogPage() {
   const f = useFilters(["action"] as const);

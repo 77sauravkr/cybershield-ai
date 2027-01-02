@@ -4,20 +4,20 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query, Request, Response
-from pydantic import Field, IPvAnyAddress, field_validator
+from pydantic import AwareDatetime, Field, IPvAnyAddress, field_validator
 from sqlalchemy import cast, func, select, text
 from sqlalchemy.dialects.postgresql import INET
 
 from app.core.audit import audit, audit_now
 from app.core.context import current_correlation_id, envelope, utcnow
 from app.core.deps import Allow, TenantDb
-from app.core.event_bus import EVENTS, get_bus
+from app.core.event_bus import EVENTS, PAYMENTS, get_bus
 from app.core.exceptions import ApiError, invalid, not_found
 from app.core.metrics import EVENTS_INGESTED
 from app.core.pagination import paginate
 from app.core.privacy_filter import find_violation, for_reader, reject
 from app.core.rate_limit import enforce
-from app.db.models import RiskScore, SecurityEvent, SuppressionRule, ThreatAlert
+from app.db.models import RiskScore, SecurityEvent, SuppressionRule, ThreatAlert, WorkflowAuditEvent
 from app.modules.auth.schemas import Strict
 from app.modules.intelligence_hub.alerts import alert_view
 
@@ -160,6 +160,51 @@ async def summary(p: Allow("bankshield:read"), db: TenantDb, window: Literal["24
         "flagged_ips": [dict(r._mapping) for r in ips], "risky_devices": [dict(r._mapping) for r in devices],
         "impossible_travel": [alert_view(a) for a in travel],
     })  # fmt: skip
+
+
+# --- corporate approvals: who made a payment, who approved it, and with which second factor ---------------------------
+class WorkflowEventIn(Strict):
+    external_event_id: str = Field(min_length=1, max_length=128)
+    step_type: Literal["maker_created", "checker_approved", "otp_challenge_passed", "otp_challenge_bypassed", "beneficiary_bulk_added", "limit_modified"]  # fmt: skip
+    tx_ref: str = Field(min_length=1, max_length=128)  # the payment, or the change request for limits and beneficiaries
+    actor_ref: str = Field(min_length=1, max_length=128)
+    account_ref: str | None = Field(default=None, max_length=128)
+    device_fingerprint_hash: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{64}$")
+    source_ip: IPvAnyAddress | None = None
+    amount: float | None = Field(default=None, ge=0, le=1e13)
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    item_count: int | None = Field(default=None, ge=0, le=1_000_000)
+    asset_name: str | None = Field(default=None, max_length=200)
+    occurred_at: AwareDatetime
+    is_synthetic: bool = False
+
+
+class WorkflowIn(Strict):
+    events: list[WorkflowEventIn] = Field(min_length=1, max_length=500)
+
+
+@router.post("/workflow-events", status_code=202)
+async def workflow_events(request: Request, body: WorkflowIn, p: Allow("bankshield:ingest"), response: Response):
+    if found := find_violation(await request.json()):
+        await audit_now("security.pii_rejected", "ingestion", None, **p.actor, details={"field": found[0], "kind": found[1]})  # fmt: skip
+        raise reject(found[1], found[0], "PROHIBITED_CREDENTIAL_FIELD")
+    await enforce(f"bs_workflow:{p.org_id}", 500, 60, response)
+    now, correlation = utcnow().isoformat(), current_correlation_id()
+    await get_bus().publish(PAYMENTS, [{"org_id": str(p.org_id), "received_at": now, "correlation_id": correlation, "kind": "workflow", "event": e.model_dump(mode="json")} for e in body.events], str(p.org_id))  # fmt: skip
+    EVENTS_INGESTED.labels("bankshield").inc(len(body.events))
+    return envelope({"accepted_count": len(body.events), "status": "queued"})
+
+
+@router.get("/workflow-events")
+async def list_workflow(p: Allow("bankshield:read"), db: TenantDb, flagged: bool = False, tx_ref: str | None = None, cursor: str | None = None, limit: Limit = 50):  # fmt: skip
+    w = WorkflowAuditEvent
+    stmt = select(w)
+    if flagged:
+        stmt = stmt.where(func.jsonb_array_length(w.findings) > 0)
+    if tx_ref:
+        stmt = stmt.where(w.tx_ref == tx_ref)
+    rows, page = await paginate(db, stmt, w.occurred_at, w.id, cursor, limit)
+    return envelope([{"id": str(e.id), "tx_ref": e.tx_ref, "step_type": e.step_type, "actor_ref": e.actor_ref, "account_ref": e.account_ref, "source_ip": str(e.source_ip) if e.source_ip else None, "device_fingerprint_hash": e.device_fingerprint_hash, "amount": e.amount, "currency": e.currency, "item_count": e.item_count, "findings": e.findings, "occurred_at": e.occurred_at, "is_synthetic": e.is_synthetic} for e in rows], page)  # fmt: skip
 
 
 # --- alerts (shared by every engine; this path is the blueprint's) ---------------------------------------------------

@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import geoip
 from app.core.config import get_settings
 from app.core.context import correlation_id, log_org_id, utcnow
-from app.core.event_bus import DLQ, EVENTS, TRANSACTIONS, Message, get_bus
+from app.core.event_bus import DLQ, EVENTS, PAYMENTS, TRANSACTIONS, Message, get_bus
 from app.core.logging import setup_logging
 from app.core.metrics import EVENTS_DLQ, EVENTS_PROCESSED, ML_LATENCY, PIPELINE_LATENCY, STREAM_LAG
 from app.core.redis import get_redis, is_outage
@@ -242,6 +242,8 @@ async def handle(stream: str, messages: list[Message]) -> None:
         groups[message.body["org_id"]].append(message)
     if stream == TRANSACTIONS:
         from app.modules.fraudsense.service import process_transactions as worker
+    elif stream == PAYMENTS:
+        from app.modules.fraudsense.decisions import process_payments as worker
     else:
         worker = process_events
     for org, batch in groups.items():
@@ -305,7 +307,7 @@ async def main() -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
     log.info("ingest_started")
-    await asyncio.gather(loop(EVENTS, stop), loop(TRANSACTIONS, stop))
+    await asyncio.gather(loop(EVENTS, stop), loop(TRANSACTIONS, stop), loop(PAYMENTS, stop))
     await get_bus().close()
 
 

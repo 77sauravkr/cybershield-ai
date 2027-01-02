@@ -912,6 +912,88 @@ class ScanAgent(Base):
     created_at = now()
 
 
+# --- 012 banking defense --------------------------------------------------------------------------------------------
+class VendorPartner(Base):
+    __tablename__ = "vendor_partners"
+    id = pk()
+    organization_id = org()
+    name = s(150)
+    slug = s(64)
+    risk_tier = s(16, default="medium")
+    linked_key_id = ref("integrations")
+    linked_asset_ids = js("[]")
+    linked_endpoint_ids = js("[]")
+    hourly_payout_cap = col(Numeric(18, 2, asdecimal=False))
+    hourly_api_cap = col(Integer)
+    active_from_hour = col(SmallInteger)  # in the organisation's time zone; both empty means around the clock
+    active_to_hour = col(SmallInteger)
+    sla_attested_at = col(Date)
+    vapt_valid_until = col(Date)
+    status = s(16, default="active")
+    limited_until = ts()  # payments are held for review until then
+    limit_reason = s(255, True)
+    suspended_at = ts()
+    created_by = ref("users")
+    created_at = now()
+    updated_at = now(True)
+
+
+class WorkflowAuditEvent(Base):
+    __tablename__ = "workflow_audit_events"
+    id = pk()
+    organization_id = org()
+    tx_ref = s(128)
+    step_type = s(32)
+    actor_ref = s(128)
+    account_ref = s(128, True)
+    device_fingerprint_hash = col(CHAR(64))
+    source_ip = col(INET)
+    amount = col(Numeric(18, 2, asdecimal=False))
+    currency = col(CHAR(3))
+    item_count = col(Integer)
+    findings = js("[]")
+    occurred_at = ts(False)
+    is_synthetic = flag()
+    created_at = now()
+
+
+class BeneficiaryCooldown(Base):
+    __tablename__ = "beneficiary_cooldowns"
+    id = pk()
+    organization_id = org()
+    account_ref = s(128, default="*")  # "*" means every account
+    beneficiary_ref = s(128)
+    is_blocked = flag(True)
+    cooldown_until = ts()
+    reason = s(500)
+    created_by = ref("users")
+    created_at = now()
+
+
+class PaymentDecision(Base):
+    __tablename__ = "payment_decisions"
+    id = pk()
+    organization_id = org()
+    external_tx_ref = s(128)
+    account_pseudonym = s(128)
+    beneficiary_pseudonym = s(128, True)
+    amount = col(Numeric(18, 4, asdecimal=False), nullable=False)
+    currency = col(CHAR(3), nullable=False)
+    channel = s(32)
+    vendor_id = ref("vendor_partners")
+    decision = s(20)
+    risk_score = col(Numeric(5, 2, asdecimal=False))
+    reasons = js("[]")
+    degraded = flag()
+    latency_ms = col(Numeric(8, 2, asdecimal=False))
+    resolution = s(16, True)
+    resolved_by = ref("users")
+    resolved_at = ts()
+    resolution_note = s(2000, True)
+    is_synthetic = flag()
+    decided_at = ts(False)
+
+
 MIGRATION_TABLES: dict[str, list[type[Base]]] = {
     "001": [Organization, User, Role, Permission, RolePermission, UserRole, UserSession, UserToken],
     "002": [Asset, Domain, Integration, AuditLog, AuditChainHead],
@@ -923,4 +1005,5 @@ MIGRATION_TABLES: dict[str, list[type[Base]]] = {
     "008": [Incident, IncidentEvidence, ReportSchedule],
     "009": [KevEntry, VulnAdvisory, ThreatIndicator, FeedStatus, DemoInquiry],
     "010": [SsoConnection, WebauthnCredential, SoarAction, ScanAgent],
+    "012": [VendorPartner, WorkflowAuditEvent, BeneficiaryCooldown, PaymentDecision],
 }
