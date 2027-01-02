@@ -112,8 +112,9 @@ resource "aws_lb_listener_rule" "forged_certificate" {
   }
 }
 
-# Mutual TLS for scanner agents, on its own port so that browsers are never asked for a certificate. The load balancer checks
-# that the agent holds the private key; the API compares the certificate with the fingerprint registered for that agent.
+# Mutual TLS for scanner agents and bank feeds, on its own port so that browsers are never asked for a certificate. The load
+# balancer checks that the caller holds the private key; the API compares the certificate with the fingerprint registered for
+# that agent or ingestion key.
 resource "aws_lb_listener" "agents" {
   count             = var.agent_mtls_enabled ? 1 : 0
   load_balancer_arn = aws_lb.this.arn
@@ -140,7 +141,7 @@ resource "aws_lb_listener_rule" "agents" {
     host_header { values = [var.domain_name] }
   }
   condition {
-    path_pattern { values = ["/api/v1/agents/pull", "/api/v1/agents/jobs/*"] }
+    path_pattern { values = ["/api/v1/agents/pull", "/api/v1/agents/jobs/*", "/api/v1/bankshield/events", "/api/v1/fraudsense/transactions"] }
   }
   action {
     type = "forward"

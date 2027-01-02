@@ -16,6 +16,7 @@ import jwt
 import pyotp
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519, rsa
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -175,6 +176,8 @@ def new_backup_codes() -> list[str]:
 
 
 # --- envelope encryption: a fresh AES-256-GCM data key per secret, wrapped by the master key ------------------------
+# Layout: version, [8 bytes naming the key that wrapped it, from version 2], length of the wrapped data key, wrapped data key,
+# nonce, ciphertext. Version 1 is still read.
 @lru_cache
 def _local_master_key() -> bytes:
     path = Path(get_settings().local_master_key_path)
@@ -184,6 +187,26 @@ def _local_master_key() -> bytes:
         except FileExistsError:
             pass
     return base64.b64decode(path.read_bytes())
+
+
+@lru_cache
+def _local_keys() -> dict[bytes, bytes]:
+    """Every master key this process may read with, by name. Only the current one is ever used to write."""
+    others = [p.strip() for p in get_settings().local_master_key_read_paths.split(",") if p.strip()]
+    keys = [_local_master_key(), *(base64.b64decode(Path(p).read_bytes()) for p in others)]
+    return {hashlib.sha256(b"cybershield-master:" + k).digest()[:8]: k for k in keys}
+
+
+def wrapping_key_id() -> bytes:
+    """Names the master key that new values are wrapped with. It reveals nothing about the key."""
+    settings = get_settings()
+    if settings.kms_provider == "aws":
+        return hashlib.sha256(settings.kms_envelope_key_id.encode()).digest()[:8]
+    return next(iter(_local_keys()))
+
+
+def wrapped_with_current_key(blob: bytes) -> bool:
+    return blob[:1] == b"\x02" and blob[1:9] == wrapping_key_id()
 
 
 def _kms_client() -> Any:
@@ -205,7 +228,8 @@ def encrypt_secret(plaintext: str, context: str) -> bytes:
         wrapped = nonce + AESGCM(_local_master_key()).encrypt(nonce, data_key, aad)
     nonce = os.urandom(12)
     return (
-        b"\x01"
+        b"\x02"
+        + wrapping_key_id()
         + len(wrapped).to_bytes(2, "big")
         + wrapped
         + nonce
@@ -213,14 +237,25 @@ def encrypt_secret(plaintext: str, context: str) -> bytes:
     )
 
 
+def _open_local(wrapped: bytes, aad: bytes, key_id: bytes | None) -> bytes:
+    keys = _local_keys()
+    for key in [keys[key_id]] if key_id in keys else list(keys.values()) if key_id is None else []:
+        try:
+            return AESGCM(key).decrypt(wrapped[:12], wrapped[12:], aad)
+        except InvalidTag:
+            continue
+    raise InvalidTag  # also when the key that wrapped it is not configured here
+
+
 def decrypt_secret(blob: bytes, context: str) -> str:
     aad = context.encode()
-    size = int.from_bytes(blob[1:3], "big")
-    wrapped, rest = blob[3 : 3 + size], blob[3 + size :]
+    key_id, body = (blob[1:9], blob[9:]) if blob[:1] == b"\x02" else (None, blob[1:])
+    size = int.from_bytes(body[:2], "big")
+    wrapped, rest = body[2 : 2 + size], body[2 + size :]
     if get_settings().kms_provider == "aws":
         data_key = _kms_client().decrypt(CiphertextBlob=wrapped, EncryptionContext={"ctx": context})["Plaintext"]
     else:
-        data_key = AESGCM(_local_master_key()).decrypt(wrapped[:12], wrapped[12:], aad)
+        data_key = _open_local(wrapped, aad, key_id)
     return AESGCM(data_key).decrypt(rest[:12], rest[12:], aad).decode()
 
 

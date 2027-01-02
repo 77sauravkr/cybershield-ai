@@ -5,6 +5,7 @@ import { ErrorBoundary, queryClient } from "@/app/providers";
 import { AppShell, Toasts } from "@/components/layout/AppShell";
 import { Button, LinkButton } from "@/components/ui/controls";
 import { EmptyState, SkeletonBlock } from "@/components/ui/status";
+import { StepUp } from "@/features/auth/StepUp";
 import { can, useSession } from "@/stores/session";
 
 const page = (load: () => Promise<{ default: ComponentType }>) => {
@@ -50,7 +51,7 @@ function Root() {
     const name = NAMES[pathname] ?? ALL_ITEMS.find((i) => pathname.startsWith(i.path))?.label;
     document.title = name && name !== "CYBERSHIELD AI" ? `${name} · CYBERSHIELD AI` : "CYBERSHIELD AI";
   }, [pathname]);
-  return <Outlet />;
+  return <><Outlet /><StepUp /></>;
 }
 function PublicFrame() {
   return <><Outlet /><Toasts /></>;

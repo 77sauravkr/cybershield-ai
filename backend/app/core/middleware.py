@@ -1,5 +1,6 @@
 """Pure ASGI middleware: correlation id, client address, body limits, security headers and latency metrics."""
 
+import hashlib
 import re
 import time
 import uuid
@@ -12,6 +13,7 @@ from starlette.responses import JSONResponse
 from app.core.config import get_settings
 from app.core.context import client_ip, correlation_id, log_org_id, meta
 from app.core.metrics import HTTP_LATENCY
+from app.core.request_signing import BODY_DIGEST, HEADER
 
 UPLOADS = re.compile(r"^/api/v1/(incidents/[^/]+/evidence|auditor/jobs|api-guardian/endpoints|agents/)")  # fmt: skip
 JSON_LIMIT, UPLOAD_LIMIT = 2 * 1024 * 1024, 20 * 1024 * 1024
@@ -68,6 +70,7 @@ class PlatformMiddleware:
         limit = UPLOAD_LIMIT if UPLOADS.match(scope["path"]) else JSON_LIMIT
         length = headers.get(b"content-length", b"0")
         started, status, sent = time.perf_counter(), 500, 0
+        hasher = scope[BODY_DIGEST] = hashlib.sha256() if HEADER.encode() in headers else None
 
         async def capped_receive() -> Any:
             nonlocal sent
@@ -76,6 +79,8 @@ class PlatformMiddleware:
                 sent += len(message.get("body", b""))
                 if sent > limit:
                     raise TooLarge
+                if hasher:
+                    hasher.update(message.get("body", b""))
             return message
 
         started_response = False

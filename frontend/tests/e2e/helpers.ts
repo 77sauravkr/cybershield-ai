@@ -44,8 +44,10 @@ export async function signIn(page: Page, email: string, password: string, secret
     for (let i = 0; i < 4; i++) {
       await code.fill(totp(secret));
       await page.getByRole("button", { name: "Verify" }).click();
-      const inside = await page.waitForURL((u) => u.pathname !== "/login", { timeout: 4000 }).then(() => true, () => false);
-      if (inside) return;
+      // Wait for the answer itself. Guessing from the time made a slow server look like a refused code.
+      const inside = page.waitForURL((u) => u.pathname !== "/login", { timeout: 30_000 }).then(() => true);
+      const refused = page.getByRole("alert").waitFor({ timeout: 30_000 }).then(() => false);
+      if (await Promise.any([inside, refused])) return;
       await page.waitForTimeout(30_500 - (Date.now() % 30_000));
     }
   }

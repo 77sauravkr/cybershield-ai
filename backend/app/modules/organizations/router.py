@@ -2,16 +2,15 @@
 
 import ipaddress
 import json
-import re
 import secrets
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 from zoneinfo import available_timezones
 
 from fastapi import APIRouter, Query, Response
 from fastapi.responses import StreamingResponse
-from pydantic import EmailStr, Field, field_validator
+from pydantic import AwareDatetime, EmailStr, Field, field_validator
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,11 +18,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import audit, audit_now, verify_chain
 from app.core.config import get_settings
 from app.core.context import client_ip, envelope, utcnow
-from app.core.deps import Allow, CurrentUser, Principal, TenantDb, invalidate_policy, ip_allowed
+from app.core.deps import Allow, CurrentUser, Principal, TenantDb, check_fresh_mfa, invalidate_policy, ip_allowed
 from app.core.exceptions import ApiError, forbidden, invalid, not_found
 from app.core.rate_limit import enforce
 from app.core.rbac import API_KEY_SCOPES
-from app.core.security import sha256_hex
+from app.core.request_signing import new_signing_secret
+from app.core.security import encrypt_secret, sha256_hex
 from app.db.models import (
     Asset,
     AuditLog,
@@ -108,7 +108,36 @@ class RoleIn(Strict):
     permissions: list[str] = Field(min_length=1, max_length=60)
 
 
-class KeyIn(Strict):
+KEY_DAYS, KEY_MAX_DAYS = 90, 365
+
+
+class KeyLimits(Strict):
+    allowed_cidrs: list[str] | None = Field(default=None, max_length=50)
+    expires_at: AwareDatetime | None = None
+    cert_fingerprint_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    require_signature: bool | None = None
+
+    @field_validator("allowed_cidrs")
+    @classmethod
+    def networks(cls, value: list[str] | None) -> list[str] | None:
+        nets = [ipaddress.ip_network(v, strict=False) for v in value or []]
+        if any(n.prefixlen == 0 for n in nets):
+            raise ValueError("This range covers every address. Leave the list empty instead")
+        return sorted({str(n) for n in nets}) if value is not None else None
+
+    @field_validator("expires_at")
+    @classmethod
+    def within_a_year(cls, value: datetime | None) -> datetime | None:
+        if value and not utcnow() < value <= utcnow() + timedelta(days=KEY_MAX_DAYS, hours=1):
+            raise ValueError(f"Choose a time within the next {KEY_MAX_DAYS} days")
+        return value
+
+
+class KeyPatch(KeyLimits):
+    label: str | None = Field(default=None, min_length=2, max_length=120)
+
+
+class KeyIn(KeyLimits):
     label: str = Field(min_length=2, max_length=120)
     scopes: list[str] = Field(min_length=1)
 
@@ -179,6 +208,9 @@ async def patch_org(org_id: uuid.UUID, body: OrgPatch, p: Allow("org:update"), d
             setattr(organisation, key, value)
     if body.settings:
         new = body.settings.model_dump(exclude_unset=True, exclude_none=True)
+        guards = {"admin_ip_allowlist": [], "mfa_required_all": False}
+        if any(k in new and new[k] != (before["settings"] or {}).get(k, unset) for k, unset in guards.items()):
+            check_fresh_mfa(p)
         if new.get("admin_ip_allowlist") and not ip_allowed(client_ip.get(), new["admin_ip_allowlist"]):
             raise invalid(f"Add your current address ({client_ip.get()}) to the list, or you will lock yourself out.", "SELF_LOCKOUT", "admin_ip_allowlist")  # fmt: skip
         organisation.settings_json = {**(organisation.settings_json or {}), **new}
@@ -372,30 +404,96 @@ async def create_role(org_id: uuid.UUID, body: RoleIn, p: Allow("members:write")
 
 
 # --- ingestion keys -------------------------------------------------------------------------------------------------
+def key_view(k: Integration) -> dict[str, Any]:
+    expired = k.status == "active" and k.expires_at is not None and k.expires_at <= utcnow()
+    return {
+        "id": str(k.id), "label": k.display_name, "key_prefix": k.key_prefix, "scopes": k.config_json.get("scopes", []),
+        "status": "expired" if expired else k.status, "created_at": k.created_at, "expires_at": k.expires_at, "allowed_cidrs": k.allowed_cidrs,
+        "cert_fingerprint_sha256": k.cert_fingerprint_sha256, "has_signing_secret": bool(k.encrypted_credentials), "require_signature": k.require_signature,
+    }  # fmt: skip
+
+
+async def own_key(db: AsyncSession, key_id: uuid.UUID, active: bool = True) -> Integration:
+    key = (await db.execute(select(Integration).where(Integration.id == key_id, Integration.kind == "ingestion_key").with_for_update())).scalar_one_or_none()  # fmt: skip
+    if key is None:
+        raise not_found("Key")
+    if active and key.status != "active":
+        raise ApiError(409, "KEY_REVOKED", "This key was revoked. Make a new one.")
+    return key
+
+
 @router.get("/organizations/{org_id}/ingestion-keys")
 async def list_keys(org_id: uuid.UUID, p: Allow("org:update"), db: TenantDb):
     own_org(org_id, p)
     rows = (await db.execute(select(Integration).where(Integration.kind == "ingestion_key").order_by(Integration.created_at.desc()))).scalars()  # fmt: skip
-    return envelope([{"id": str(k.id), "label": k.display_name, "key_prefix": k.key_prefix, "scopes": k.config_json.get("scopes", []), "status": k.status, "created_at": k.created_at} for k in rows])  # fmt: skip
+    return envelope([key_view(k) for k in rows])
 
 
 @router.post("/organizations/{org_id}/ingestion-keys", status_code=201)
 async def create_key(org_id: uuid.UUID, body: KeyIn, p: Allow("org:update"), db: TenantDb):
     own_org(org_id, p)
+    check_fresh_mfa(p)
     prefix = secrets.token_hex(4)
     raw = f"cs_live_{prefix}_{secrets.token_urlsafe(32)}"
-    key = Integration(id=uuid.uuid4(), organization_id=org_id, kind="ingestion_key", provider_name="cybershield", display_name=body.label, config_json={"scopes": body.scopes}, key_prefix=f"cs_live_{prefix}", key_hash=sha256_hex(raw))  # fmt: skip
+    key = Integration(id=uuid.uuid4(), organization_id=org_id, kind="ingestion_key", provider_name="cybershield", display_name=body.label, config_json={"scopes": body.scopes}, key_prefix=f"cs_live_{prefix}", key_hash=sha256_hex(raw), status="active")  # fmt: skip
+    key.allowed_cidrs, key.expires_at = body.allowed_cidrs or [], body.expires_at or utcnow() + timedelta(days=KEY_DAYS)
+    key.cert_fingerprint_sha256, key.require_signature = body.cert_fingerprint_sha256, bool(body.require_signature)
+    signing = new_signing_secret() if body.require_signature else None
+    if signing:
+        key.encrypted_credentials = encrypt_secret(signing, f"integrations:{key.id}")
     db.add(key)
-    await audit(db, "org.ingestion_key.created", "ingestion_key", key.id, **p.actor, details={"label": body.label, "scopes": body.scopes})  # fmt: skip
-    return envelope({"id": str(key.id), "api_key": raw, "key_prefix": key.key_prefix, "scopes": body.scopes, "note": "Shown once. Store it now."})  # fmt: skip
+    await db.flush()
+    await audit(db, "org.ingestion_key.created", "ingestion_key", key.id, **p.actor, details={"label": body.label, "scopes": body.scopes, "allowed_cidrs": key.allowed_cidrs, "expires_at": key.expires_at, "require_signature": key.require_signature})  # fmt: skip
+    return envelope({**key_view(key), "api_key": raw, "signing_secret": signing, "note": "Shown once. Store it now."})
+
+
+@router.patch("/organizations/{org_id}/ingestion-keys/{key_id}")
+async def patch_key(org_id: uuid.UUID, key_id: uuid.UUID, body: KeyPatch, p: Allow("org:update"), db: TenantDb):
+    own_org(org_id, p)
+    check_fresh_mfa(p)
+    key = await own_key(db, key_id)
+    sent = body.model_fields_set
+    if body.require_signature and not key.encrypted_credentials:
+        raise ApiError(409, "NO_SIGNING_SECRET", "Create a signing secret for this key first.")
+    if "expires_at" in sent and body.expires_at is None:
+        raise invalid("Every key needs an end date.", field="expires_at")
+    before = key_view(key)
+    if body.label:
+        key.display_name = body.label
+    if body.allowed_cidrs is not None:
+        key.allowed_cidrs = body.allowed_cidrs
+    if body.expires_at:
+        key.expires_at = body.expires_at
+    if "cert_fingerprint_sha256" in sent:
+        key.cert_fingerprint_sha256 = body.cert_fingerprint_sha256
+    if body.require_signature is not None:
+        key.require_signature = body.require_signature
+    after = key_view(key)
+    await audit(db, "org.ingestion_key.updated", "ingestion_key", key_id, **p.actor, details={k: {"before": before[k], "after": after[k]} for k in after if before[k] != after[k]})  # fmt: skip
+    await db.commit()
+    await invalidate_policy(key_hash=key.key_hash)
+    return envelope(after)
+
+
+@router.post("/organizations/{org_id}/ingestion-keys/{key_id}/signing-secret")
+async def new_key_signing_secret(org_id: uuid.UUID, key_id: uuid.UUID, p: Allow("org:update"), db: TenantDb):
+    """Make or replace the signing secret. The old one stops working at once."""
+    own_org(org_id, p)
+    check_fresh_mfa(p)
+    key = await own_key(db, key_id)
+    signing = new_signing_secret()
+    key.encrypted_credentials = encrypt_secret(signing, f"integrations:{key.id}")
+    await audit(db, "org.ingestion_key.signing_secret_created", "ingestion_key", key_id, **p.actor)
+    await db.commit()
+    await invalidate_policy(key_hash=key.key_hash)
+    return envelope({"signing_secret": signing, "note": "Shown once. Store it now."})
 
 
 @router.delete("/organizations/{org_id}/ingestion-keys/{key_id}")
 async def revoke_key(org_id: uuid.UUID, key_id: uuid.UUID, p: Allow("org:update"), db: TenantDb):
     own_org(org_id, p)
-    key = (await db.execute(select(Integration).where(Integration.id == key_id, Integration.kind == "ingestion_key"))).scalar_one_or_none()  # fmt: skip
-    if key is None:
-        raise not_found("Key")
+    check_fresh_mfa(p)
+    key = await own_key(db, key_id, active=False)
     key.status = "revoked"
     await audit(db, "org.ingestion_key.revoked", "ingestion_key", key_id, **p.actor)
     await db.commit()
@@ -417,7 +515,7 @@ def _audit_view(row: AuditLog, names: dict[uuid.UUID, str]) -> dict[str, Any]:
 async def audit_logs(p: Allow("audit:read"), db: TenantDb, action: Annotated[str | None, Query(max_length=96)] = None, before_id: int | None = None, limit: Annotated[int, Query(ge=1, le=100)] = 50):  # fmt: skip
     stmt = select(AuditLog)
     if action:
-        stmt = stmt.where(AuditLog.action.startswith(re.sub(r"[%_\\]", "", action)))
+        stmt = stmt.where(AuditLog.action.startswith(action, autoescape=True))
     if before_id:
         stmt = stmt.where(AuditLog.id < before_id)
     rows = (await db.execute(stmt.order_by(AuditLog.id.desc()).limit(limit + 1))).scalars().all()
@@ -433,6 +531,7 @@ async def audit_verify(p: Allow("audit:read"), db: TenantDb):
 
 @router.get("/audit-logs/export")
 async def audit_export(p: Allow("audit:read")):
+    check_fresh_mfa(p)
     await audit_now("audit_log.exported", "audit_log", None, **p.actor)
 
     async def stream():

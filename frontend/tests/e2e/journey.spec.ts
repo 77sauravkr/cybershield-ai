@@ -1,10 +1,11 @@
+import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { mailLink, signIn, totp, watch } from "./helpers";
 
 /** Blueprint 19.1: onboarding, demo data, BankShield alert, correlation, investigation, closure, report export. */
 test("a new customer goes from sign-up to a closed case and a downloaded report", async ({ page }) => {
   test.setTimeout(240_000);
-  const id = Date.now().toString(36);
+  const id = `${Date.now().toString(36)}${test.info().workerIndex}`; // two browsers can start in the same millisecond
   const email = `lead-${id}@journey.example.com`;
   const password = "Correct-Horse-Battery-9";
   const errors = watch(page, [/401/, /auth\/refresh/]);
@@ -85,4 +86,38 @@ test("a new customer goes from sign-up to a closed case and a downloaded report"
   await page.getByRole("button", { name: "Check integrity" }).click();
   await expect(page.getByText(/entries are intact/)).toBeVisible();
   expect(errors).toEqual([]);
+
+  // A critical action with an old second step: the page asks for a code, then finishes the action by itself.
+  let refused = 0;
+  await page.route("**/ingestion-keys", async (route) => {
+    if (route.request().method() !== "POST" || refused++) return route.continue();
+    await route.fulfill({ status: 403, json: { data: null, meta: {}, error: { code: "STEP_UP_REQUIRED", message: "Confirm it is you to continue.", details: [] } } });
+  });
+  const clean = async () => expect((await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations.map((v) => `${v.id} ${v.nodes[0].html.slice(0, 200)}`)).toEqual([]);
+  await page.goto("/settings?tab=keys");
+  await page.getByRole("button", { name: "New key" }).click();
+  await page.getByLabel("What uses it").fill("Core banking feed");
+  await page.getByLabel(/^Networks it may be used from/).fill("203.0.113.0/24");
+  await page.getByLabel("Accept signed requests only").check();
+  await clean();
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  const confirm = page.getByRole("dialog", { name: "Confirm it's you" });
+  await confirm.getByLabel("6-digit code").waitFor();
+  await clean();
+  const shown = page.getByText(/^css_/);
+  for (let i = 0; i < 3 && !(await shown.isVisible()); i++) { // a code works once, and a quick run is still in the 30 seconds of the last one
+    if (i) await page.waitForTimeout(30_500 - (Date.now() % 30_000));
+    await confirm.getByLabel("6-digit code").fill(totp(secret));
+    await confirm.getByRole("button", { name: "Confirm" }).click();
+    await Promise.any([shown.waitFor(), confirm.getByRole("alert").waitFor()]);
+  }
+  await expect(shown).toBeVisible();
+  await clean();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.getByText("203.0.113.0/24")).toBeVisible();
+  await page.getByRole("button", { name: "Change Core banking feed" }).click();
+  await clean();
+  await page.getByRole("button", { name: "Replace signing secret" }).click();
+  await page.keyboard.press("Escape"); // closes only the question on top
+  await expect(page.getByRole("dialog", { name: "Change Core banking feed" })).toBeVisible();
 });

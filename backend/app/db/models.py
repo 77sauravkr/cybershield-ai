@@ -199,6 +199,7 @@ class UserSession(Base):
     ip_address = col(INET, nullable=False)
     user_agent = s(512)
     mfa_verified = flag()
+    last_mfa_at = ts()  # when a second step was really checked; a refresh copies it and never renews it
     expires_at = ts(False)
     revoked_at = ts()
     revocation_reason = s(64, True)
@@ -300,6 +301,10 @@ class Integration(Base):
     kms_key_id = s(128, True)
     key_prefix = s(24, True)
     key_hash = col(CHAR(64))
+    allowed_cidrs = js("[]")  # ingestion keys: where calls may come from; empty means anywhere
+    expires_at = ts()
+    cert_fingerprint_sha256 = col(CHAR(64))
+    require_signature = flag()
     status = s(24, default="active")
     last_health_check_at = ts()
     last_error = col(Text)
@@ -901,6 +906,7 @@ class ScanAgent(Base):
     allowed_hosts = js("[]")
     approved_by = ref("users", False)
     scope_expires_at = ts(False)
+    encrypted_signing_secret = col(LargeBinary)  # set: every call of this agent must be signed
     status = s(24, default="active")
     last_seen_at = ts()
     created_at = now()

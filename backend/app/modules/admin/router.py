@@ -9,7 +9,7 @@ from sqlalchemy import func, select, text
 
 from app.core.audit import audit, audit_now
 from app.core.context import envelope, utcnow
-from app.core.deps import CurrentUser, Principal, check_mfa, invalidate_policy
+from app.core.deps import CurrentUser, Principal, check_fresh_mfa, check_mfa, invalidate_policy
 from app.core.event_bus import DLQ, EVENTS, TRANSACTIONS, get_bus
 from app.core.exceptions import ApiError, forbidden, not_found
 from app.core.redis import get_redis
@@ -134,6 +134,9 @@ async def models(_: Admin):
 async def model_stage(model_id: uuid.UUID, body: ModelAction, p: Admin):
     """A person always makes this call. Promotion needs the evaluation gates; one champion per engine."""
     from app.ml.registry import reset_cache
+
+    if body.action in ("promote", "rollback"):  # the two that change which model scores live events
+        check_fresh_mfa(p)
 
     async with db_session() as db:
         m = await db.get(ModelVersion, model_id, with_for_update=True)

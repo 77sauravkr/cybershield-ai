@@ -3,6 +3,17 @@
 Base address: `https://<your address>/api/v1`. Make an API key under Org Settings, Ingestion keys. It is shown once, works only for its organisation, and carries
 only the scopes you pick: `bankshield:ingest`, `fraudsense:ingest`, `auditor:scan`, `auditor:read`.
 
+Every key has an end date: 90 days unless you choose another, 365 at most. Extend it under Change before it ends. In the same place you can limit a key to your
+own networks, pin it to a client certificate, or accept signed requests only. All four take effect at once.
+
+| Answer | Meaning |
+|---|---|
+| `401 INVALID_API_KEY` | The key is wrong or was revoked |
+| `401 KEY_EXPIRED` | The end date has passed. Extend the key; its value stays the same |
+| `403 IP_NOT_ALLOWED` | The call came from a network that is not on the key's list |
+| `401 CLIENT_CERT_REQUIRED` | The key is pinned to a certificate that did not come with the call |
+| `401 SIGNATURE_...` | See [Sign your requests](#sign-your-requests) |
+
 ## Send sign-in events (BankShield)
 
 ```bash
@@ -38,6 +49,30 @@ curl -X POST "$BASE/fraudsense/transactions" -H "X-API-Key: $KEY" -H "Content-Ty
 ```
 
 Use the same pseudonym for a person in both engines if you want sign-in risk to count towards payment risk. A score is advice for an analyst; the platform never blocks a payment.
+
+## Sign your requests
+
+Recommended for banks. A signature stops a captured request from being changed or sent again. Org Settings, Ingestion keys, Change, Create signing secret. First send
+signatures, which are checked as soon as they are present; when all your systems do, turn on "Accept signed requests only".
+
+```python
+import hashlib, hmac, secrets, time
+
+def signed_headers(secret: str, method: str, target: str, body: bytes) -> dict[str, str]:
+    """`target` is the path with its query string, for example /api/v1/bankshield/events"""
+    stamp, nonce = str(int(time.time())), secrets.token_urlsafe(24)
+    message = "\n".join(("v1", method.upper(), target, stamp, nonce, hashlib.sha256(body).hexdigest()))
+    signature = hmac.new(secret.encode(), message.encode(), hashlib.sha256).hexdigest()
+    return {"X-CyberShield-Timestamp": stamp, "X-CyberShield-Nonce": nonce, "X-CyberShield-Signature": "sha256=" + signature}
+```
+
+- Sign the exact bytes you send, and send the `X-API-Key` header as well.
+- Your clock may be at most 300 seconds off (`SIGNATURE_EXPIRED`).
+- Make a new nonce and signature for every attempt, also for a retry. A repeat is refused (`SIGNATURE_REPLAYED`).
+- Never send the signing secret itself. Replacing it ends the old one at once.
+
+**Client certificate.** Enter the SHA-256 fingerprint of your certificate on the key. On AWS, with `agent_mtls_enabled = true`, send to port 8443. That port takes events,
+transactions and scanner calls only. Like the scanner's certificate, this has not yet run on AWS.
 
 ## Prove a domain is yours
 

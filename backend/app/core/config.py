@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     kms_provider: Literal["local", "aws"] = "local"
     kms_envelope_key_id: str = "local-dev"
     local_master_key_path: str = "var/keys/master.key"
+    local_master_key_read_paths: str = ""  # other master keys that may still open old values, comma separated; used while rotating
 
     storage_backend: Literal["s3", "local"] = "local"
     storage_local_path: str = "var/storage"

@@ -113,7 +113,7 @@ function DataStep() {
       <div>
         <p className="mb-2 font-medium">Ingestion key</p>
         <p className="mb-3 text-sm text-muted">Your systems use this key to send sign-in events and transactions.</p>
-        {key.data ? <><CopyField label="API key" value={key.data.api_key} /><p className="mt-2 text-sm text-medium">Copy it now. It is shown only once.</p></> : <Button busy={key.isPending} onClick={() => key.mutate(undefined)}>Create a key</Button>}
+        {key.data ? <><CopyField label="API key" value={key.data.api_key} /><p className="mt-2 text-sm text-medium">Copy it now. It is shown only once and works for 90 days. You can limit or extend it in Org Settings.</p></> : <Button busy={key.isPending} onClick={() => key.mutate(undefined)}>Create a key</Button>}
       </div>
       <Button tone="primary" busy={finish.isPending} onClick={() => finish.mutate(undefined)}>Open the dashboard</Button>
     </div>

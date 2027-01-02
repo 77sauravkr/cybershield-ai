@@ -68,7 +68,7 @@ def demo_app() -> Any:
             await asyncio.wait_for(filled.wait(), 100)  # the first visitor after a quiet spell arrives while the data is still being made
         except TimeoutError as exc:
             raise ApiError(503, "DEMO_STARTING", "The demo is still starting. Try again in a minute.") from exc
-        data, refresh = await start_session(OWNER, ORG, request.headers.get("user-agent", "unknown"), mfa=True)
+        data, refresh = await start_session(OWNER, ORG, request.headers.get("user-agent", "unknown"), mfa=True, mfa_at=utcnow() + timedelta(days=30))  # visitors have no second step to repeat
         set_cookies(response, refresh)
         return envelope(data)
 

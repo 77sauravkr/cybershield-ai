@@ -56,8 +56,10 @@ async def test_role_matrix(app, tenant):
         person = await tenant.member(role)
         held = ROLES[role][2]
         for path, need in routes.items():
-            code = (await person.client.get(path)).status_code
-            assert (code != 403) == (need <= held), f"{role} {path} {code}"
+            reply = await person.client.get(path)
+            # "Confirm it is you" is only asked of someone who holds the permission.
+            refused = reply.status_code == 403 and reply.json()["error"]["code"] != "STEP_UP_REQUIRED"
+            assert refused != (need <= held), f"{role} {path} {reply.status_code}"
 
 
 async def test_privilege_rules(app, tenant):

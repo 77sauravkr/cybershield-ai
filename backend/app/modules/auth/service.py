@@ -3,7 +3,7 @@
 import json
 import secrets
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select, update
@@ -17,7 +17,7 @@ from app.core.deps import invalidate_policy
 from app.core.exceptions import ApiError, invalid, not_found
 from app.core.rbac import PRIVILEGED_ROLES
 from app.core.redis import get_redis
-from app.db.models import Organization, Role, User, UserRole, UserSession, UserToken
+from app.db.models import Organization, Role, User, UserRole, UserSession, UserToken, WebauthnCredential
 from app.db.session import db_session, set_context
 from app.modules.notifications.email import send_account_email
 
@@ -138,8 +138,40 @@ async def _choose_org(db: AsyncSession, user: User, slug: str | None) -> uuid.UU
     return user.primary_organization_id if user.primary_organization_id in ids else (ids[0] if ids else None)
 
 
-async def start_session(user_id: uuid.UUID, org_id: uuid.UUID | None, user_agent: str, *, mfa: bool, family: uuid.UUID | None = None, action: str | None = "auth.login.succeeded") -> tuple[dict[str, Any], str]:  # fmt: skip
-    """Create a session row and return (token payload, refresh token)."""
+def _access_token(user_id: uuid.UUID, org_id: uuid.UUID | None, version: int, family: uuid.UUID, mfa: bool, mfa_at: datetime | None) -> dict[str, Any]:  # fmt: skip
+    ttl = timedelta(minutes=get_settings().access_token_expire_minutes)
+    claims = {"sub": str(user_id), "org": str(org_id) if org_id else None, "tv": version, "mfa": mfa, "fam": str(family), "last_mfa_at": int(mfa_at.timestamp()) if mfa_at else None}  # fmt: skip
+    return {"access_token": sec.create_jwt(claims, ttl, "access"), "token_type": "Bearer", "expires_in": int(ttl.total_seconds())}  # fmt: skip
+
+
+async def step_up(user_id: uuid.UUID, org_id: uuid.UUID | None, family: uuid.UUID) -> dict[str, Any]:
+    """A second step was just checked in an open session: remember when, and hand out an access token that says so.
+
+    The refresh token stays as it is. Replacing it here would look like a replay to another tab that is refreshing."""
+    now = utcnow()
+    async with db_session(user_id=user_id, org_id=org_id) as db:
+        open_rows = await db.execute(update(UserSession).where(UserSession.token_family_id == family, UserSession.user_id == user_id, UserSession.revoked_at.is_(None)).values(last_mfa_at=now, mfa_verified=True))  # fmt: skip
+        user = await db.get(User, user_id)
+        if user is None or not open_rows.rowcount:  # type: ignore[attr-defined]
+            raise ApiError(401, "SESSION_REVOKED", "This session was signed out. Sign in again.")
+        await audit(db, "auth.mfa.step_up", "user", user_id, org_id=org_id, actor_id=user_id)
+    return _access_token(user_id, org_id, user.token_version, family, True, now)
+
+
+async def step_up_methods(user_id: uuid.UUID, family: str | None) -> list[str]:
+    async with db_session(user_id=user_id) as db:
+        user = await db.get(User, user_id)
+        passkey = (await db.execute(select(WebauthnCredential.id).where(WebauthnCredential.user_id == user_id).limit(1))).first()  # fmt: skip
+    methods = ["totp", "backup_code"] if user is not None and user.mfa_enabled else []
+    if passkey:
+        methods.append("passkey")
+    if await get_redis().exists(f"sso_family:{family}"):
+        methods.append("sso")
+    return methods
+
+
+async def start_session(user_id: uuid.UUID, org_id: uuid.UUID | None, user_agent: str, *, mfa: bool, mfa_at: datetime | None = None, family: uuid.UUID | None = None, action: str | None = "auth.login.succeeded") -> tuple[dict[str, Any], str]:  # fmt: skip
+    """Create a session row and return (token payload, refresh token). `mfa_at` is when a second step was really checked."""
     refresh = secrets.token_urlsafe(48)
     family = family or uuid.uuid4()
     async with db_session(user_id=user_id, org_id=org_id) as db:
@@ -154,17 +186,15 @@ async def start_session(user_id: uuid.UUID, org_id: uuid.UUID | None, user_agent
         db.add(
             UserSession(
                 user_id=user_id, organization_id=org_id, token_family_id=family, refresh_token_hash=sec.sha256_hex(refresh),
-                ip_address=client_ip.get() or "0.0.0.0", user_agent=user_agent[:512], mfa_verified=mfa,  # noqa: S104  # nosec B104 - a stored value, nothing listens here
+                ip_address=client_ip.get() or "0.0.0.0", user_agent=user_agent[:512], mfa_verified=mfa, last_mfa_at=mfa_at,  # noqa: S104  # nosec B104 - a stored value, nothing listens here
                 expires_at=utcnow() + timedelta(days=get_settings().refresh_token_expire_days),
             )
         )  # fmt: skip
         if action:
             user.failed_login_count, user.locked_until, user.last_login_at = 0, None, utcnow()
             await audit(db, action, "user", user_id, org_id=org_id, actor_id=user_id, details={"user_agent": user_agent[:200], "mfa": mfa})  # fmt: skip
-    ttl = timedelta(minutes=get_settings().access_token_expire_minutes)
-    access = sec.create_jwt({"sub": str(user_id), "org": str(org_id) if org_id else None, "tv": user.token_version, "mfa": mfa, "fam": str(family)}, ttl, "access")  # fmt: skip
     return {
-        "mfa_required": False, "access_token": access, "token_type": "Bearer", "expires_in": int(ttl.total_seconds()),
+        "mfa_required": False, **_access_token(user_id, org_id, user.token_version, family, mfa, mfa_at),
         "organization_id": str(org_id) if org_id else None, "roles": roles,
         "mfa_enrollment_required": not mfa and bool(PRIVILEGED_ROLES & set(roles)),
     }, refresh  # fmt: skip
@@ -208,7 +238,7 @@ async def refresh(raw: str, user_agent: str) -> tuple[dict[str, Any], str]:
         await notify_roles(row.organization_id, ["org_owner", "security_lead"], severity="critical", source_type="session", source_id=row.id, title="A used sign-in token was replayed; the session was ended", deep_link="/users")  # fmt: skip
     if row.revocation_reason != "rotated" or reused:
         raise failure
-    return await start_session(row.user_id, row.organization_id, user_agent, mfa=row.mfa_verified, family=row.token_family_id, action=None)  # fmt: skip
+    return await start_session(row.user_id, row.organization_id, user_agent, mfa=row.mfa_verified, mfa_at=row.last_mfa_at, family=row.token_family_id, action=None)  # fmt: skip
 
 
 async def logout(raw: str | None, all_sessions: bool) -> None:

@@ -23,6 +23,7 @@ docker run -d --name cybershield-agent --restart unless-stopped --read-only --ca
 | Setting | Meaning |
 |---|---|
 | `AGENT_CLIENT_CERT`, `AGENT_CLIENT_KEY` | Client certificate, when the agent was registered with a certificate fingerprint (mutual TLS) |
+| `AGENT_SIGNING_SECRET` | Signs every call, when the agent was registered with "Sign every call". Shown once, next to the key |
 | `AGENT_CA_FILE` | Extra certificate authority, for a company proxy |
 
 Add `--once` to pull a single time and stop. Remove the agent in the web app to end its access at once.

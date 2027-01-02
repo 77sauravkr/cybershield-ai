@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { dateTime, words, zones } from "@/components/format";
-import { Button, Checkbox, ConfirmButton, CopyField, Dialog, Input, Select, Tabs, Textarea } from "@/components/ui/controls";
-import { Card, Chip, EmptyState, Facts, Loaded, PageHeader, StatusBadge } from "@/components/ui/status";
+import { Button, Checkbox, Input, Select, Tabs, Textarea } from "@/components/ui/controls";
+import { Card, Facts, Loaded, PageHeader } from "@/components/ui/status";
 import { FormError } from "@/features/auth/AuthCard";
 import { useAct, useApi, useFilters } from "@/hooks/useApi";
-import { del, patch, post } from "@/services/api";
+import { patch } from "@/services/api";
 import { useOrgId, usePermission, useSession } from "@/stores/session";
 import type { Organisation } from "@/types";
+import { IngestionKeys } from "./IngestionKeys";
 import { SsoConnections } from "./SsoConnections";
 
 type Tab = "general" | "security" | "sso" | "keys";
@@ -22,7 +23,7 @@ export default function SettingsPage() {
       <PageHeader title="Org Settings">{!manage && "You can look, but only an owner or admin can change these."}</PageHeader>
       <div className="mb-4"><Tabs<Tab> label="Settings" value={tab} onChange={(t) => f.set("tab", t === "general" ? "" : t)} tabs={[{ id: "general", label: "General" }, { id: "security", label: "Security" }, { id: "sso", label: "Single sign-on" }, ...(manage ? [{ id: "keys" as Tab, label: "Ingestion keys" }] : [])]} /></div>
       <div role="tabpanel" aria-label={words(tab)} className="max-w-4xl">
-        {tab === "sso" ? <SsoConnections /> : tab === "keys" && manage ? <Keys /> : <Loaded query={q}>{(o) => tab === "security" ? <Security key={o.id + JSON.stringify(o.settings)} o={o} manage={manage} /> : <General key={JSON.stringify(o)} o={o} manage={manage} />}</Loaded>}
+        {tab === "sso" ? <SsoConnections /> : tab === "keys" && manage ? <IngestionKeys /> : <Loaded query={q}>{(o) => tab === "security" ? <Security key={o.id + JSON.stringify(o.settings)} o={o} manage={manage} /> : <General key={JSON.stringify(o)} o={o} manage={manage} />}</Loaded>}
       </div>
     </>
   );
@@ -63,24 +64,5 @@ function Security({ o, manage }: { o: Organisation; manage: boolean }) {
         <FormError error={act.error} />{manage && <Button type="submit" tone="primary" busy={act.isPending}>Save</Button>}
       </fieldset>
     </form>
-  );
-}
-
-interface Key { id: string; label: string; key_prefix: string; scopes: string[]; status: string; created_at: string }
-const SCOPES: [string, string][] = [["bankshield:ingest", "Send sign-in events"], ["fraudsense:ingest", "Send transactions"], ["auditor:scan", "Start scans from CI"], ["auditor:read", "Read scan results from CI"]];
-function Keys() {
-  const path = `/organizations/${useOrgId()}/ingestion-keys`;
-  const q = useApi<Key[]>(path);
-  const [adding, setAdding] = useState(false);
-  const [f, setF] = useState({ label: "", scopes: ["bankshield:ingest"] });
-  const [made, setMade] = useState("");
-  const add = useAct(() => post<{ api_key: string }>(path, f), { quiet: true, refresh: [path], onSuccess: (r) => { setAdding(false); setMade(r.api_key); } });
-  const drop = useAct((id: string) => del(`${path}/${id}`), { refresh: [path], done: "Key revoked." });
-  return (
-    <Card title="Ingestion keys" action={<Button tone="primary" onClick={() => setAdding(true)}>New key</Button>} flush>
-      <Loaded query={q} empty={<EmptyState title="No keys yet">Your systems use a key to send events or start scans.</EmptyState>}>{(rows) => <ul>{rows.map((k) => <li key={k.id} className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3 last:border-0"><div className="min-w-0 flex-1 basis-60"><p className="break-words">{k.label}</p><p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted"><code className="mono">{k.key_prefix}…</code>{k.scopes.map((s) => <Chip key={s} mono>{s}</Chip>)}<span>{dateTime(k.created_at)}</span></p></div><StatusBadge status={k.status} />{k.status === "active" && <ConfirmButton title={`Revoke ${k.label}?`} label="Revoke" confirm="Revoke" onConfirm={() => drop.mutate(k.id)}>Systems that use it are refused at once.</ConfirmButton>}</li>)}</ul>}</Loaded>
-      {adding && <Dialog title="New key" onClose={() => setAdding(false)}><form className="space-y-4" onSubmit={(e) => { e.preventDefault(); add.mutate(undefined); }}><Input label="What uses it" required minLength={2} placeholder="Core banking sign-in feed" value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} /><fieldset className="space-y-2.5"><legend className="mb-2 text-xs font-medium text-muted">What it may do</legend>{SCOPES.map(([code, label]) => <Checkbox key={code} label={label} checked={f.scopes.includes(code)} onChange={(e) => setF({ ...f, scopes: e.target.checked ? [...f.scopes, code] : f.scopes.filter((s) => s !== code) })} />)}</fieldset><FormError error={add.error} /><Button type="submit" tone="primary" disabled={!f.scopes.length} busy={add.isPending}>Create</Button></form></Dialog>}
-      {made && <Dialog wide title="Copy your key now" onClose={() => setMade("")}><p className="mb-4 text-muted">It is not shown again. Send it in the <code>X-API-Key</code> header.</p><CopyField label="Key" value={made} /></Dialog>}
-    </Card>
   );
 }

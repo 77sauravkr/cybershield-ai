@@ -6,19 +6,19 @@ import secrets
 import uuid
 from datetime import timedelta
 from typing import Annotated, Any
-from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import Field, field_validator
 from sqlalchemy import select
 
 from app.core.audit import audit
-from app.core.config import get_settings
+from app.core.client_cert import client_fingerprint
 from app.core.context import envelope, log_org_id, utcnow
 from app.core.deps import Allow, TenantDb
 from app.core.exceptions import ApiError, forbidden, not_found
 from app.core.rate_limit import enforce
-from app.core.security import sha256_hex
+from app.core.request_signing import new_signing_secret, verify_signature
+from app.core.security import encrypt_secret, sha256_hex
 from app.db.models import ApiEndpoint, Organization, ScanAgent, ScanJob
 from app.db.session import db_session
 from app.modules.api_guardian.service import save_results, scan_endpoints, take_tokens
@@ -34,6 +34,7 @@ class AgentIn(Strict):
     allowed_hosts: list[str] = Field(min_length=1, max_length=50)
     scope_days: int = Field(default=30, ge=1, le=90)
     cert_fingerprint_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    require_signature: bool = False
 
     @field_validator("allowed_networks")
     @classmethod
@@ -78,7 +79,7 @@ class ResultIn(Strict):
 
 
 def view(a: ScanAgent) -> dict[str, Any]:
-    return {"id": str(a.id), "name": a.name, "key_prefix": a.key_prefix, "mtls_pinned": bool(a.cert_fingerprint_sha256), "allowed_networks": a.allowed_networks, "allowed_hosts": a.allowed_hosts, "scope_expires_at": a.scope_expires_at, "status": a.status, "last_seen_at": a.last_seen_at, "online": bool(a.last_seen_at and (utcnow() - a.last_seen_at).total_seconds() < 120), "created_at": a.created_at}  # fmt: skip
+    return {"id": str(a.id), "name": a.name, "key_prefix": a.key_prefix, "mtls_pinned": bool(a.cert_fingerprint_sha256), "signed": bool(a.encrypted_signing_secret), "allowed_networks": a.allowed_networks, "allowed_hosts": a.allowed_hosts, "scope_expires_at": a.scope_expires_at, "status": a.status, "last_seen_at": a.last_seen_at, "online": bool(a.last_seen_at and (utcnow() - a.last_seen_at).total_seconds() < 120), "created_at": a.created_at}  # fmt: skip
 
 
 @router.get("")
@@ -93,10 +94,13 @@ async def register(body: AgentIn, p: Allow("org:update", "api_guardian:scan"), d
         raise forbidden("Only the organisation owner can approve scanning inside your network.")
     raw = f"csa_{secrets.token_urlsafe(32)}"
     row = ScanAgent(id=uuid.uuid4(), organization_id=p.org_id, name=body.name, key_prefix=raw[:12], key_hash=sha256_hex(raw), cert_fingerprint_sha256=body.cert_fingerprint_sha256, allowed_networks=body.allowed_networks, allowed_hosts=body.allowed_hosts, approved_by=p.user_id, scope_expires_at=utcnow() + timedelta(days=body.scope_days), status="active")  # fmt: skip
+    signing = new_signing_secret() if body.require_signature else None
+    if signing:
+        row.encrypted_signing_secret = encrypt_secret(signing, f"scan_agents:{row.id}")
     db.add(row)
     await db.flush()
     await audit(db, "agent.scope.approved", "scan_agent", row.id, **p.actor, details={"networks": body.allowed_networks, "hosts": body.allowed_hosts, "days": body.scope_days})  # fmt: skip
-    return envelope({**view(row), "agent_key": raw})
+    return envelope({**view(row), "agent_key": raw, "signing_secret": signing})
 
 
 @router.delete("/{agent_id}")
@@ -107,22 +111,6 @@ async def revoke(agent_id: uuid.UUID, p: Allow("org:update"), db: TenantDb):
     row.status = "revoked"
     await audit(db, "agent.revoked", "scan_agent", agent_id, **p.actor)
     return envelope({"revoked": True})
-
-
-def client_fingerprint(request: Request) -> str | None:
-    """The load balancer proves the agent holds its private key and passes the certificate on."""
-    if not get_settings().trusted_proxy_count:
-        return None
-    pem = request.headers.get("x-amzn-mtls-clientcert")
-    if not pem:
-        return None
-    from cryptography import x509
-    from cryptography.hazmat.primitives.hashes import SHA256
-
-    try:
-        return x509.load_pem_x509_certificate(unquote(pem).encode()).fingerprint(SHA256()).hex()
-    except ValueError:
-        return None
 
 
 async def current_agent(request: Request) -> ScanAgent:
@@ -136,6 +124,8 @@ async def current_agent(request: Request) -> ScanAgent:
         raise ApiError(401, "UNAUTHENTICATED", "The agent key is not valid or was revoked.")
     if agent.cert_fingerprint_sha256 and not hmac.compare_digest(agent.cert_fingerprint_sha256, client_fingerprint(request) or ""):  # fmt: skip
         raise ApiError(401, "CLIENT_CERT_REQUIRED", "This agent must connect with its registered certificate.")
+    if agent.encrypted_signing_secret:
+        await verify_signature(request, str(agent.id), agent.encrypted_signing_secret, f"scan_agents:{agent.id}")
     if agent.scope_expires_at <= utcnow():
         raise ApiError(403, "AGENT_SCOPE_EXPIRED", "The approved scope has ended. Ask an owner to renew it.")
     async with db_session(org_id=agent.organization_id) as db:

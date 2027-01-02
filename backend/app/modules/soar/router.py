@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from app.core.audit import audit
 from app.core.context import envelope, utcnow
-from app.core.deps import Allow, TenantDb
+from app.core.deps import Allow, TenantDb, check_fresh_mfa
 from app.core.exceptions import ApiError, forbidden, invalid, not_found
 from app.core.pagination import paginate
 from app.core.privacy_filter import find_violation
@@ -100,6 +100,8 @@ async def request(body: ActionIn, p: Allow("soar:request"), db: TenantDb):
 
 @router.post("/actions/{action_id}/decision")
 async def decide(action_id: uuid.UUID, body: DecisionIn, p: Allow("soar:approve"), db: TenantDb):
+    if body.decision == "approve":
+        check_fresh_mfa(p)
     row = await db.get(SoarAction, action_id, with_for_update=True)
     if row is None:
         raise not_found("Action")

@@ -322,7 +322,7 @@ async def test_oidc_sign_in(app, monkeypatch):
             import httpx
 
             now = datetime.now(UTC)
-            claims = {"iss": "https://idp.co.in", "aud": "cid", "sub": "1", "iat": now, "exp": now + timedelta(minutes=5), "email": state["email"], "nonce": state["nonce"], "amr": ["mfa"]}
+            claims = {"iss": "https://idp.co.in", "aud": "cid", "sub": "1", "iat": now, "exp": now + timedelta(minutes=5), "email": state["email"], "nonce": state["nonce"], "amr": ["mfa"], **({"auth_time": state["auth_time"]} if state.get("auth_time") else {})}
             return httpx.Response(200, json={"id_token": jwt.encode(claims, key, "RS256", headers={"kid": "k1"})}, request=httpx.Request("POST", "https://idp.co.in/token"))
 
     monkeypatch.setattr(sso, "GuardedClient", Provider)
@@ -338,6 +338,22 @@ async def test_oidc_sign_in(app, monkeypatch):
     assert r.status_code == 303 and r.headers["location"].endswith("/sso-complete"), r.headers["location"]
     tokens = (await c.post("/api/v1/auth/refresh", headers={"X-CSRF-Token": c.cookies["cs_csrf"]})).json()["data"]
     assert tokens["organization_id"] == t.id and tokens["roles"] == ["security_analyst"]
+
+    def mfa_time(access):
+        return jwt.decode(access, options={"verify_signature": False})["last_mfa_at"]
+
+    assert mfa_time(tokens["access_token"]) is None  # the provider did not say when, so it does not count as fresh
+    now = int(datetime.now(UTC).timestamp())
+    for said, kept in ((now - 7200, now - 7200), (now + 9999, now)):  # an old sign-in stays old; the future becomes now
+        state["auth_time"] = said
+        c, _, _ = await sign_in(f"new.person@{domain}")
+        tokens = (await c.post("/api/v1/auth/refresh", headers={"X-CSRF-Token": c.cookies["cs_csrf"]})).json()["data"]
+        assert abs(mfa_time(tokens["access_token"]) - kept) < 5
+    methods = await c.get("/api/v1/auth/mfa/step-up", headers={"Authorization": f"Bearer {tokens['access_token']}"})
+    assert methods.json()["data"]["methods"] == ["sso"]
+    go = await c.post("/api/v1/auth/sso/start", json={"email": f"any@{domain}", "reauthenticate": True})
+    again = parse_qs(urlsplit(go.json()["data"]["redirect_url"]).query)
+    assert again["max_age"] == ["0"] and again["prompt"] == ["login"]
     assert "sso_error" in (await c.get(f"/api/v1/auth/sso/oidc/callback?state={q['state'][0]}&code=abc")).headers["location"]
     assert "SSO_TOKEN_INVALID" in (await sign_in(f"x@{domain}", nonce="wrong"))[1].headers["location"]
     assert "SSO_DOMAIN_MISMATCH" in (await sign_in("ceo@other-bank.co.in"))[1].headers["location"]
@@ -372,9 +388,12 @@ async def test_saml_sign_in(app):
     finally:
         sso.check_url = original
 
-    def build(request_id, email, audience=None, sign=True):
+    def build(request_id, email, audience=None, sign=True, authn=None):
         later, now = (datetime.now(UTC) + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"), datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         a = etree.fromstring(f'<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_a1" Version="2.0" IssueInstant="{now}"><saml:Issuer>urn:idp</saml:Issuer><saml:Subject><saml:NameID>{email}</saml:NameID><saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData Recipient="{made["acs_url"]}" InResponseTo="{request_id}" NotOnOrAfter="{later}"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore="{now}" NotOnOrAfter="{later}"><saml:AudienceRestriction><saml:Audience>{audience or made["entity_id"]}</saml:Audience></saml:AudienceRestriction></saml:Conditions></saml:Assertion>')
+        if authn:
+            ns = "urn:oasis:names:tc:SAML:2.0:assertion"
+            a.append(etree.fromstring(f'<s:AuthnStatement xmlns:s="{ns}" AuthnInstant="{authn}"><s:AuthnContext><s:AuthnContextClassRef>https://refeds.org/profile/multi-factor</s:AuthnContextClassRef></s:AuthnContext></s:AuthnStatement>'))
         if sign:
             a = XMLSigner(c14n_algorithm="http://www.w3.org/2001/10/xml-exc-c14n#").sign(a, key=key, cert=pem, reference_uri="_a1")
         r = etree.Element("{urn:oasis:names:tc:SAML:2.0:protocol}Response")
@@ -396,6 +415,17 @@ async def test_saml_sign_in(app):
         return r.headers["location"]
 
     assert (await attempt()).endswith("/sso-complete")
+    # When the provider says it checked a second step, and when, that time is kept.
+    for said in ("2027-01-01T10:00:00Z", "2027-01-01T10:00:00"):
+        assert (await attempt(authn=said)).endswith("/sso-complete")
+        async with db_session(org_id=t.id) as db:
+            row = (await db.execute(text("SELECT mfa_verified, last_mfa_at FROM user_sessions ORDER BY created_at DESC LIMIT 1"))).one()
+        assert row.mfa_verified and abs((row.last_mfa_at - datetime(2027, 1, 1, 10, tzinfo=UTC)).total_seconds()) < 86400
+    c = make_client(app)
+    go = (await c.post("/api/v1/auth/sso/start", json={"email": f"a@{domain}", "reauthenticate": True})).json()["data"]["redirect_url"]
+    import zlib
+
+    assert b'ForceAuthn="true"' in zlib.decompress(base64.b64decode(parse_qs(urlsplit(go).query)["SAMLRequest"][0]), -15)
 
     def tamper(doc):
         doc.find(".//{*}NameID").text = f"boss@{domain}"
@@ -437,16 +467,22 @@ async def test_passkey_as_second_step(app, monkeypatch):
     c = Person(make_client(app), p.email)
     step = (await c.post("/auth/login", {"email": p.email, "password": PASSWORD}))["data"]["mfa_challenge_token"]
 
-    async def answer(signer, counter):
-        o = (await c.post("/auth/passkeys/login/options", {"mfa_challenge_token": step}))["data"]
+    async def answer(signer, counter, kind="login", who=None):
+        who, extra = who or c, {"mfa_challenge_token": step} if kind == "login" else {}
+        o = (await who.post(f"/auth/passkeys/{kind}/options", extra or None))["data"]
         data, info = client_data("get", o["challenge"]), rp + bytes([0x05]) + counter.to_bytes(4, "big")
         sig = signer.sign(info + hashlib.sha256(data).digest(), ec.ECDSA(hashes.SHA256()))
         cred = {"id": b64(cid), "rawId": b64(cid), "type": "public-key", "response": {"clientDataJSON": b64(data), "authenticatorData": b64(info), "signature": b64(sig)}}
-        return await c.post("/auth/passkeys/login/verify", {"mfa_challenge_token": step, "credential": cred}, None)
+        return await who.post(f"/auth/passkeys/{kind}/verify", {**extra, "credential": cred}, None)
 
     assert (await answer(ec.generate_private_key(ec.SECP256R1()), 2))["error"]["code"] == "PASSKEY_INVALID"
     assert (await answer(key, 2))["data"]["access_token"]
     assert (await answer(key, 1))["error"]["code"] == "PASSKEY_INVALID"  # a cloned key shows an old counter
+    # The same key confirms a critical action in an open session.
+    assert "passkey" in (await p.get("/auth/mfa/step-up"))["data"]["methods"]
+    assert (await answer(key, 3, "step-up", p))["data"]["access_token"]
+    await get_redis().delete(f"rl:mfa:{p.user_id}")  # five tries in five minutes are used up
+    assert (await answer(ec.generate_private_key(ec.SECP256R1()), 4, "step-up", p))["error"]["code"] == "PASSKEY_INVALID"
 
 
 async def test_storage_and_search_fallback(tmp_path, monkeypatch):

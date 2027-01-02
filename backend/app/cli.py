@@ -1,4 +1,4 @@
-"""Operator commands: `python -m app.cli db-roles | bootstrap | make-admin <email> | feeds | seed <org-slug> | verify-audit | verify-restore | dead-letters [replay] | buckets`."""
+"""Operator commands: `python -m app.cli db-roles | bootstrap | make-admin <email> | feeds | seed <org-slug> | verify-audit | verify-restore | dead-letters [replay] | rewrap-secrets [apply] | buckets`."""
 
 import asyncio
 import json
@@ -127,6 +127,15 @@ async def dead_letters(action: str = "list") -> Any:
     return dict(seen)
 
 
+async def rewrap_secrets(action: str = "check") -> Any:
+    """Counts stored secrets still wrapped with an old master key. `apply` moves them to the current one. Never prints a secret."""
+    from app.db.rotate_keys import rewrap
+
+    if action not in ("check", "apply"):
+        raise SystemExit("Use: rewrap-secrets [check|apply]")
+    return await rewrap(action == "apply")
+
+
 async def buckets() -> list[str]:
     """Creates missing buckets on a local MinIO. On AWS, Terraform owns the buckets."""
     from app.core.storage import create_missing_buckets
@@ -134,7 +143,7 @@ async def buckets() -> list[str]:
     return await asyncio.to_thread(create_missing_buckets)
 
 
-COMMANDS = {"db-roles": db_roles, "buckets": buckets, "bootstrap": bootstrap, "make-admin": make_admin, "feeds": feeds, "seed": seed, "verify-audit": verify_audit, "verify-restore": verify_restore, "dead-letters": dead_letters}  # fmt: skip
+COMMANDS = {"db-roles": db_roles, "buckets": buckets, "bootstrap": bootstrap, "make-admin": make_admin, "feeds": feeds, "seed": seed, "verify-audit": verify_audit, "verify-restore": verify_restore, "dead-letters": dead_letters, "rewrap-secrets": rewrap_secrets}  # fmt: skip
 
 
 async def main() -> int:

@@ -82,7 +82,7 @@ export function Dialog({ title, onClose, children, side = false, wide = false }:
   return (
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a click on the backdrop closes it; Escape does the same from the keyboard
     <dialog
-      ref={ref} aria-labelledby={id} onCancel={(e) => { e.preventDefault(); onClose(); }}
+      ref={ref} aria-labelledby={id} onCancel={(e) => { e.preventDefault(); if (e.target === ref.current) onClose(); }}
       onMouseDown={(e) => { if (e.target === ref.current) onClose(); }}
       className={clsx("bg-elevated p-0 text-ink", side ? "m-0 ml-auto h-dvh max-h-dvh w-full max-w-xl border-l border-line" : clsx("m-auto w-[calc(100%-2rem)] rounded-card border border-line", wide ? "max-w-3xl" : "max-w-lg"))}
     >

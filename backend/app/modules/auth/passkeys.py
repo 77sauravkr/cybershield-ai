@@ -34,7 +34,7 @@ from app.db.models import WebauthnCredential
 from app.db.session import db_session
 from app.modules.auth.router import _agent, set_cookies
 from app.modules.auth.schemas import Strict
-from app.modules.auth.service import read_challenge, start_session
+from app.modules.auth.service import read_challenge, start_session, step_up
 
 router = APIRouter(prefix="/api/v1/auth/passkeys", tags=["passkeys"])
 
@@ -49,6 +49,10 @@ class ChallengeIn(Strict):
 
 
 class VerifyIn(ChallengeIn):
+    credential: dict[str, Any]
+
+
+class StepUpIn(Strict):
     credential: dict[str, Any]
 
 
@@ -106,17 +110,34 @@ async def remove(credential_id: uuid.UUID, user: CurrentUser):
     return envelope({"deleted": True})
 
 
-@router.post("/login/options")
-async def login_options(body: ChallengeIn):
-    claims = read_challenge(body.mfa_challenge_token)
-    user_id = uuid.UUID(claims["sub"])
+async def _ask(user_id: uuid.UUID, purpose: str) -> dict[str, Any]:
     await enforce(f"passkey:{user_id}", 20, 300)
     keys = await _mine(user_id)
     if not keys:
         raise ApiError(404, "NO_PASSKEY", "No passkey is set up for this account.")
     options = generate_authentication_options(rp_id=_rp_id(), allow_credentials=[PublicKeyCredentialDescriptor(id=c.credential_id) for c in keys], user_verification=UserVerificationRequirement.REQUIRED)  # fmt: skip
-    await get_redis().set(f"webauthn:auth:{user_id}", bytes_to_base64url(options.challenge), ex=300)
-    return envelope(json.loads(options_to_json(options)))
+    await get_redis().set(f"webauthn:{purpose}:{user_id}", bytes_to_base64url(options.challenge), ex=300)
+    return json.loads(options_to_json(options))
+
+
+async def _check(user_id: uuid.UUID, purpose: str, credential: dict[str, Any]) -> None:
+    challenge = await get_redis().getdel(f"webauthn:{purpose}:{user_id}")
+    if not challenge:
+        raise ApiError(400, "CHALLENGE_EXPIRED", "The request has expired. Start again.")
+    async with db_session(user_id=user_id) as db:
+        raw = str(credential.get("rawId") or credential.get("id") or "")
+        try:
+            row = (await db.execute(select(WebauthnCredential).where(WebauthnCredential.credential_id == base64url_to_bytes(raw)).with_for_update())).scalar_one()  # fmt: skip
+            done = verify_authentication_response(credential=credential, expected_challenge=base64url_to_bytes(challenge), expected_rp_id=_rp_id(), expected_origin=get_settings().frontend_origin, credential_public_key=row.public_key, credential_current_sign_count=row.sign_count, require_user_verification=True)  # fmt: skip
+        except Exception as exc:
+            raise ApiError(400, "PASSKEY_INVALID", "This passkey could not be verified.") from exc
+        row.sign_count, row.last_used_at = done.new_sign_count, utcnow()
+        await audit(db, "auth.mfa.verified", "user", user_id, actor_id=user_id, details={"method": "passkey"})
+
+
+@router.post("/login/options")
+async def login_options(body: ChallengeIn):
+    return envelope(await _ask(uuid.UUID(read_challenge(body.mfa_challenge_token)["sub"]), "auth"))
 
 
 @router.post("/login/verify")
@@ -124,19 +145,20 @@ async def login_verify(body: VerifyIn, request: Request, response: Response):
     claims = read_challenge(body.mfa_challenge_token)
     user_id = uuid.UUID(claims["sub"])
     await enforce(f"mfa:{user_id}", 5, 300, response)
-    challenge = await get_redis().getdel(f"webauthn:auth:{user_id}")
-    if not challenge:
-        raise ApiError(400, "CHALLENGE_EXPIRED", "The request has expired. Start again.")
-    async with db_session(user_id=user_id) as db:
-        raw = str(body.credential.get("rawId") or body.credential.get("id") or "")
-        try:
-            row = (await db.execute(select(WebauthnCredential).where(WebauthnCredential.credential_id == base64url_to_bytes(raw)).with_for_update())).scalar_one()  # fmt: skip
-            done = verify_authentication_response(credential=body.credential, expected_challenge=base64url_to_bytes(challenge), expected_rp_id=_rp_id(), expected_origin=get_settings().frontend_origin, credential_public_key=row.public_key, credential_current_sign_count=row.sign_count, require_user_verification=True)  # fmt: skip
-        except Exception as exc:
-            raise ApiError(400, "PASSKEY_INVALID", "This passkey could not be verified.") from exc
-        row.sign_count, row.last_used_at = done.new_sign_count, utcnow()
-        await audit(db, "auth.mfa.verified", "user", user_id, actor_id=user_id, details={"method": "passkey"})
+    await _check(user_id, "auth", body.credential)
     org_id = uuid.UUID(claims["org"]) if claims.get("org") else None
-    data, refresh = await start_session(user_id, org_id, _agent(request), mfa=True)
+    data, refresh = await start_session(user_id, org_id, _agent(request), mfa=True, mfa_at=utcnow())
     set_cookies(response, refresh)
     return envelope(data)
+
+
+@router.post("/step-up/options")
+async def step_up_options(user: CurrentUser):
+    return envelope(await _ask(user.user_id, "step_up"))
+
+
+@router.post("/step-up/verify")
+async def step_up_verify(body: StepUpIn, user: CurrentUser, response: Response):
+    await enforce(f"mfa:{user.user_id}", 5, 300, response)
+    await _check(user.user_id, "step_up", body.credential)
+    return envelope(await step_up(user.user_id, user.org_id, uuid.UUID(user.session_family)))

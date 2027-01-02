@@ -52,6 +52,17 @@ class MfaVerifyIn(Strict):
     backup_code: str | None = Field(default=None, pattern=r"^[A-Za-z0-9]{5}-?[A-Za-z0-9]{5}$")
 
 
+class StepUpIn(Strict):
+    totp_code: str | None = Field(default=None, pattern=r"^\d{6}$")
+    backup_code: str | None = Field(default=None, pattern=r"^[A-Za-z0-9]{5}-?[A-Za-z0-9]{5}$")
+
+    @model_validator(mode="after")
+    def one(self) -> "StepUpIn":
+        if bool(self.totp_code) == bool(self.backup_code):
+            raise ValueError("Enter either a 6-digit code or a backup code")
+        return self
+
+
 class LogoutIn(Strict):
     revoke_all_sessions: bool = False
 

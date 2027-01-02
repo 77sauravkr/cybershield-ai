@@ -6,7 +6,7 @@ import json
 import secrets
 import uuid
 import zlib
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 from urllib.parse import urlencode
 
@@ -19,7 +19,7 @@ from sqlalchemy import select
 from app.core.audit import audit
 from app.core.config import get_settings
 from app.core.context import envelope, utcnow
-from app.core.deps import Allow, TenantDb
+from app.core.deps import Allow, TenantDb, check_fresh_mfa
 from app.core.exceptions import ApiError, invalid, not_found
 from app.core.rate_limit import limit_ip
 from app.core.redis import get_redis
@@ -59,6 +59,7 @@ class ConnectionIn(Strict):
 
 class StartIn(Strict):
     email: EmailStr
+    reauthenticate: bool = False  # ask the provider for a fresh sign-in, before a critical action
 
 
 def view(c: SsoConnection) -> dict[str, Any]:
@@ -86,6 +87,7 @@ async def listing(_: Allow("org:read"), db: TenantDb):
 
 @router.post("/sso/connections", status_code=201)
 async def create(body: ConnectionIn, p: Allow("org:update"), db: TenantDb):
+    check_fresh_mfa(p)
     domain = body.email_domain.strip().lower()
     owned = (await db.execute(select(Domain.id).where(Domain.domain_name == domain, Domain.verification_status == "verified"))).first()  # fmt: skip
     if owned is None:  # otherwise anyone could route another company's staff to their own login page
@@ -120,6 +122,7 @@ async def create(body: ConnectionIn, p: Allow("org:update"), db: TenantDb):
 
 @router.delete("/sso/connections/{connection_id}")
 async def remove(connection_id: uuid.UUID, p: Allow("org:update"), db: TenantDb):
+    check_fresh_mfa(p)
     row = await db.get(SsoConnection, connection_id)
     if row is None:
         raise not_found("Connection")
@@ -141,10 +144,13 @@ async def start(body: StartIn, response: Response):
         keep |= {"verifier": secrets.token_urlsafe(64), "nonce": secrets.token_urlsafe(24)}
         challenge = base64.urlsafe_b64encode(hashlib.sha256(keep["verifier"].encode()).digest()).rstrip(b"=").decode()
         query = {"response_type": "code", "client_id": c.config_json["client_id"], "redirect_uri": view(c)["callback_url"], "scope": "openid email profile", "state": state, "nonce": keep["nonce"], "code_challenge": challenge, "code_challenge_method": "S256", "login_hint": body.email}  # fmt: skip
+        if body.reauthenticate:
+            query |= {"prompt": "login", "max_age": "0"}
         target = c.config_json["authorization_endpoint"]
     else:
         keep["request_id"] = f"_{uuid.uuid4().hex}"
-        xml = f'<samlp:AuthnRequest xmlns:samlp="{SAML}protocol" xmlns:saml="{SAML}assertion" ID="{keep["request_id"]}" Version="2.0" IssueInstant="{utcnow():%Y-%m-%dT%H:%M:%SZ}" AssertionConsumerServiceURL="{view(c)["acs_url"]}" ProtocolBinding="{SAML}bindings:HTTP-POST"><saml:Issuer>{view(c)["entity_id"]}</saml:Issuer></samlp:AuthnRequest>'  # fmt: skip
+        force = ' ForceAuthn="true"' if body.reauthenticate else ""
+        xml = f'<samlp:AuthnRequest xmlns:samlp="{SAML}protocol" xmlns:saml="{SAML}assertion" ID="{keep["request_id"]}" Version="2.0"{force} IssueInstant="{utcnow():%Y-%m-%dT%H:%M:%SZ}" AssertionConsumerServiceURL="{view(c)["acs_url"]}" ProtocolBinding="{SAML}bindings:HTTP-POST"><saml:Issuer>{view(c)["entity_id"]}</saml:Issuer></samlp:AuthnRequest>'  # fmt: skip
         packer = zlib.compressobj(wbits=-15)
         query = {"SAMLRequest": base64.b64encode(packer.compress(xml.encode()) + packer.flush()).decode(), "RelayState": state}  # fmt: skip
         target = c.config_json["idp_sso_url"]
@@ -183,7 +189,9 @@ async def oidc_callback(request: Request, state: str = "", code: str = "", error
         if claims.get("email_verified") is False:
             raise ApiError(403, "SSO_EMAIL_UNVERIFIED", "The identity provider has not verified this email.")
         mfa = bool({"mfa", "otp", "hwk", "swk", "fido"} & set(claims.get("amr") or []))
-        return await _finish(request, c, email, str(claims.get("name") or email), mfa)
+        signed_in = claims.get("auth_time")
+        at = datetime.fromtimestamp(signed_in, UTC) if isinstance(signed_in, int) else None
+        return await _finish(request, c, email, str(claims.get("name") or email), mfa, at)
     except ApiError as exc:
         return _failed(exc.code)
 
@@ -217,13 +225,13 @@ async def saml_acs(connection_id: uuid.UUID, request: Request, SAMLResponse: Ann
         keep, c = await _take_state(request, RelayState)
         if c.protocol != "saml" or c.id != connection_id:
             raise ApiError(400, "SSO_STATE_INVALID", "This sign-in attempt has expired. Start again.")
-        email, name, mfa = read_assertion(c, base64.b64decode(SAMLResponse), keep["request_id"])
-        return await _finish(request, c, email, name, mfa)
+        email, name, mfa, at = read_assertion(c, base64.b64decode(SAMLResponse), keep["request_id"])
+        return await _finish(request, c, email, name, mfa, at)
     except ApiError as exc:
         return _failed(exc.code)
 
 
-def read_assertion(c: SsoConnection, raw: bytes, request_id: str) -> tuple[str, str, bool]:
+def read_assertion(c: SsoConnection, raw: bytes, request_id: str) -> tuple[str, str, bool, datetime | None]:
     """Read only the element that the signature covers; anything else in the document is ignored."""
     from defusedxml.ElementTree import fromstring
     from signxml import SignatureConfiguration, XMLVerifier
@@ -263,7 +271,9 @@ def read_assertion(c: SsoConnection, raw: bytes, request_id: str) -> tuple[str, 
         values = {x.get("Name", "").rsplit("/", 1)[-1].lower(): x.findtext("a:AttributeValue", "", ns) for x in assertion.findall("a:AttributeStatement/a:Attribute", ns)}  # fmt: skip
         email = (values.get("email") or values.get("emailaddress") or values.get("mail") or assertion.findtext("a:Subject/a:NameID", "", ns)).strip().lower()  # fmt: skip
         context = assertion.findtext("a:AuthnStatement/a:AuthnContext/a:AuthnContextClassRef", "", ns)
-        return email, values.get("displayname") or values.get("name") or email, "multifactor" in context.lower().replace("-", "")  # fmt: skip
+        statement = assertion.find("a:AuthnStatement", ns)
+        signed_in = at(statement.get("AuthnInstant")).astimezone(UTC) if statement is not None and statement.get("AuthnInstant") else None
+        return email, values.get("displayname") or values.get("name") or email, "multifactor" in context.lower().replace("-", ""), signed_in  # fmt: skip
     except Exception as exc:
         raise ApiError(400, "SSO_ASSERTION_INVALID", "The identity provider's answer could not be verified.") from exc
 
@@ -279,7 +289,7 @@ async def metadata(connection_id: uuid.UUID):
     return Response(xml, media_type="application/samlmetadata+xml")
 
 
-async def _finish(request: Request, c: SsoConnection, email: str, name: str, mfa: bool) -> RedirectResponse:
+async def _finish(request: Request, c: SsoConnection, email: str, name: str, mfa: bool, signed_in: datetime | None) -> RedirectResponse:
     if "@" not in email or email.rsplit("@", 1)[1] != c.email_domain:
         raise ApiError(403, "SSO_DOMAIN_MISMATCH", "This account does not belong to the connected email domain.")
     org = c.organization_id
@@ -300,10 +310,12 @@ async def _finish(request: Request, c: SsoConnection, email: str, name: str, mfa
             role = (await db.execute(select(Role).where(Role.name == c.default_role, Role.organization_id.is_(None)))).scalar_one()  # fmt: skip
             db.add(UserRole(organization_id=org, user_id=user.id, role_id=role.id))
             await audit(db, "org.member.joined", "user", user.id, org_id=org, actor_id=user.id, details={"via": "sso", "role": role.name})  # fmt: skip
+    # The provider may have checked the second step hours ago. Without its word on when, it does not count as fresh.
+    mfa_at = min(signed_in, utcnow()) if mfa and signed_in else None
     family = uuid.uuid4()
     # One company's identity provider must not open the door to another workspace of the same person.
     await get_redis().set(f"sso_family:{family}", str(org), ex=get_settings().refresh_token_expire_days * 86400)
-    _, refresh = await start_session(user.id, org, _agent(request), mfa=mfa, family=family)
+    _, refresh = await start_session(user.id, org, _agent(request), mfa=mfa, mfa_at=mfa_at, family=family)
     reply = RedirectResponse(f"{get_settings().frontend_origin}/sso-complete", 303)
     set_cookies(reply, refresh)
     reply.delete_cookie(BIND, path="/api/v1/auth/sso")

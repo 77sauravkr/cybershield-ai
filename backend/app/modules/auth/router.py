@@ -5,7 +5,7 @@ import uuid
 from fastapi import APIRouter, Depends, Request, Response
 
 from app.core.config import get_settings
-from app.core.context import envelope
+from app.core.context import client_ip, envelope, utcnow
 from app.core.deps import CurrentUser, check_mfa
 from app.core.exceptions import ApiError, forbidden
 from app.core.privacy_filter import hides_identifiers
@@ -21,6 +21,7 @@ from app.modules.auth.schemas import (
     RegisterIn,
     ResetConfirmIn,
     ResetRequestIn,
+    StepUpIn,
     SwitchOrgIn,
     TokenIn,
 )  # fmt: skip
@@ -92,9 +93,24 @@ async def mfa_verify(body: MfaVerifyIn, request: Request, response: Response):
         family = uuid.UUID(principal.session_family) if principal.session_family else None
     await enforce(f"mfa:{user_id}", 5, 300, response)
     await service.check_second_factor(user_id, body.totp_code, body.backup_code)
-    data, refresh = await service.start_session(user_id, org_id, _agent(request), mfa=True, family=family, action=action)  # fmt: skip
+    data, refresh = await service.start_session(user_id, org_id, _agent(request), mfa=True, mfa_at=utcnow(), family=family, action=action)  # fmt: skip
     set_cookies(response, refresh)
     return envelope(data)
+
+
+@router.get("/mfa/step-up")
+async def step_up_options(user: CurrentUser):
+    """How this person can confirm it is them. An empty list means two-step verification must be set up first."""
+    return envelope({"methods": await service.step_up_methods(user.user_id, user.session_family)})
+
+
+@router.post("/mfa/step-up")
+async def step_up(body: StepUpIn, user: CurrentUser, response: Response):
+    await enforce(f"mfa:{user.user_id}", 5, 300, response)
+    if "totp" not in await service.step_up_methods(user.user_id, user.session_family):
+        raise forbidden("Set up two-step verification to continue.", "MFA_ENROLLMENT_REQUIRED")
+    await service.check_second_factor(user.user_id, body.totp_code, body.backup_code)
+    return envelope(await service.step_up(user.user_id, user.org_id, uuid.UUID(user.session_family)))
 
 
 @router.post("/mfa/disable")
@@ -110,7 +126,7 @@ async def refresh(request: Request, response: Response):
     raw = request.cookies.get(REFRESH)
     if not raw:
         raise ApiError(401, "REFRESH_INVALID_OR_REUSED", "Your session has ended. Sign in again.")
-    address = sha256_hex(request.client.host if request.client else "")
+    address = sha256_hex(client_ip.get() or "")  # the caller, not the load balancer that everyone shares
     await enforce(f"refresh:{address}", 1200, 60, response)  # a whole office can share one address
     try:
         data, new = await service.refresh(raw, _agent(request))
@@ -173,7 +189,7 @@ async def switch_org(body: SwitchOrgIn, user: CurrentUser, request: Request, res
     pinned = await get_redis().get(f"sso_family:{user.session_family}")
     if pinned and pinned != body.organization_id:
         raise forbidden("You signed in through one organisation. Sign in again to open another.", "SSO_SESSION_PINNED")
-    data, refresh = await service.start_session(user.user_id, uuid.UUID(body.organization_id), _agent(request), mfa=user.mfa, family=uuid.UUID(user.session_family), action=None)  # fmt: skip
+    data, refresh = await service.start_session(user.user_id, uuid.UUID(body.organization_id), _agent(request), mfa=user.mfa, mfa_at=user.mfa_time, family=uuid.UUID(user.session_family), action=None)  # fmt: skip
     if data["organization_id"] is None:
         raise forbidden("You are not a member of that organisation.")
     set_cookies(response, refresh)

@@ -9,7 +9,7 @@ RUN pip install --no-cache-dir --require-hashes -r requirements.txt && pip unins
  && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin agent
 COPY backend/app/__init__.py app/
 COPY backend/app/agent app/agent
-COPY backend/app/core/__init__.py backend/app/core/config.py backend/app/core/ssrf_guard.py app/core/
+COPY backend/app/core/__init__.py backend/app/core/config.py backend/app/core/signature.py backend/app/core/ssrf_guard.py app/core/
 COPY backend/app/modules/__init__.py app/modules/
 COPY backend/app/modules/findings/__init__.py backend/app/modules/findings/model.py app/modules/findings/
 COPY backend/app/modules/api_guardian/__init__.py backend/app/modules/api_guardian/checks.py app/modules/api_guardian/

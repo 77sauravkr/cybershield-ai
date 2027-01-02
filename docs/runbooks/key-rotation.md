@@ -18,8 +18,32 @@ Signed-in people notice nothing: the browser swaps its short access token by its
 | Key | How |
 |---|---|
 | SES, NVD, HIBP, AbuseIPDB, language model | Change it at the provider, then in the `integrations` secret, then restart the services |
-| Encryption keys (KMS) | AWS rotates them each year. Old data stays readable. Never delete a key: everything it encrypted is lost |
+| Encryption keys (KMS) | AWS rotates them each year. Old data stays readable. Never delete a key: everything it encrypted is lost. To move to a **different** key, see below |
 | A customer's ingestion or agent key | The customer revokes it and makes a new one in the web app. Works at once |
+| A customer's signing secret | Org Settings, Ingestion keys, Change, Replace signing secret. The old one stops at once |
 | RDS master login | RDS rotates it |
 
 Leaked sign-in key (`jwt`): do steps 1 to 3 without waiting for a quiet hour. Tokens signed with the old key stop working when the last old task has stopped.
+
+## Move stored secrets to a new master key
+
+Authenticator secrets, connector passwords, single sign-on secrets and signing secrets are each encrypted with their own data key, and that data key is wrapped by the master key.
+`rewrap-secrets` wraps them again with the current master key. People and systems notice nothing.
+
+It needs the owner login (`DATABASE_MIGRATION_URL`), because it must reach every organisation. It prints counts and row ids, never a secret. Stopping it halfway is harmless: run it again.
+
+**First take a database backup.** Then, with a local key file (Docker Compose, own servers):
+
+1. Make the new key: `python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode(),end='')" > master-2.key && chmod 600 master-2.key`. Put it next to the old one.
+2. Set `LOCAL_MASTER_KEY_READ_PATHS` to the **new** file and restart every service. Now all of them can read both keys and still write with the old one.
+3. Swap: `LOCAL_MASTER_KEY_PATH` is the new file, `LOCAL_MASTER_KEY_READ_PATHS` the old one. Restart every service.
+4. `python -m app.cli rewrap-secrets` counts what is left (`old`). `python -m app.cli rewrap-secrets apply` moves it.
+5. Run `python -m app.cli rewrap-secrets` again. Continue only if it says `'valid': True`. Under `unreadable` it names rows whose key is missing here.
+6. Wait two hours, so that short-lived scan tokens are gone. Empty `LOCAL_MASTER_KEY_READ_PATHS` and restart.
+
+**Keep the old key file offline until the last backup made before step 4 has expired.** Without it those backups cannot be read.
+
+To go back before step 6: swap the two settings again, restart, and run `apply` once more.
+
+On AWS: give the task role `kms:Decrypt` on the old key next to its rights on the new one, set `KMS_ENVELOPE_KEY_ID` to the new key's ARN (an ARN, not an alias), deploy, then
+do steps 4 and 5 in the `db-setup` task. Disable the old key only after that, and do not delete it while old backups exist. This has been tested with local keys, not on AWS.

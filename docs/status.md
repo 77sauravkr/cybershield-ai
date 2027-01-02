@@ -29,6 +29,22 @@ Other limits to know about:
 - Docker Compose keeps files in a Docker volume. The MinIO option (`docker-compose.minio.yml`) has not been run, because MinIO no longer offers free images.
 - NVD, Amazon SES, PagerDuty and a real language model were not contacted.
 
+## Platform hardening (TASK-074, TASK-075 and their part of TASK-076)
+
+Built on 2 January 2027. Done first, before the payment check, because the vendor kill-switch and bank feeds depend on it.
+
+| Part | Status | Proof |
+|---|---|---|
+| Refresh limit counts the caller, not the load balancer | Done | test_hardening: refresh limit |
+| Ingestion keys: networks, end date, certificate | Done | test_hardening: networks, expiry, certificate |
+| Fresh second step for critical actions, with app code, backup code, passkey or company sign-in | Done | test_hardening: critical actions, step-up; test_platform: passkey, OIDC |
+| Signed requests for bank feeds and scanners, with replay protection | Done | test_hardening: signed requests, upload, agent |
+| Master key rotation | Done with local keys | test_hardening: rotation. Not tried with AWS KMS |
+| Client certificates on port 8443 for bank feeds | In progress | Written in Terraform, not run on AWS |
+| Screens | Done | step-up.test; journey.spec |
+
+Also fixed: a caller could forge the client certificate header behind the bundled nginx; the audit log filter never matched actions with an underscore.
+
 ## Requirements and proof
 
 Backend tests are in `backend/tests`, browser tests (`.spec`) in `frontend/tests/e2e`. Commands and measurements: [testing](testing.md).

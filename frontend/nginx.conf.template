@@ -31,6 +31,8 @@ server {
     proxy_set_header Host $http_host;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
+    # Only a load balancer that checked a client certificate may set this. Nobody checks one here, so drop what a caller sends.
+    proxy_set_header X-Amzn-Mtls-Clientcert "";
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection $connection_upgrade;
     proxy_read_timeout 120s;

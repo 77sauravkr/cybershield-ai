@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app.core import storage
 from app.core.audit import audit
 from app.core.context import envelope, utcnow
-from app.core.deps import Allow, TenantDb
+from app.core.deps import Allow, Principal, TenantDb, check_fresh_mfa
 from app.core.exceptions import ApiError, forbidden, not_found
 from app.core.pagination import paginate
 from app.core.privacy_filter import hides_identifiers
@@ -51,6 +51,12 @@ class ScheduleIn(Strict):
     cadence: Literal["weekly", "monthly"]
 
 
+def check_export(fmt: str, p: Principal) -> None:
+    """CSV and JSON carry the raw rows. A PDF is a summary for reading, so it needs no extra step."""
+    if fmt != "pdf":
+        check_fresh_mfa(p)
+
+
 def view(j: ScanJob) -> dict[str, Any]:
     c = j.config_json
     return {"report_id": str(j.id), "report_type": j.job_type, "title": TEMPLATES.get(j.job_type, j.job_type), "format": c.get("format"), "date_from": c.get("date_from"), "date_to": c.get("date_to"), "status": j.status, "sha256": j.artifact_sha256, "size_bytes": c.get("size"), "contains_synthetic": c.get("contains_synthetic", c.get("include_synthetic")), "scheduled": c.get("scheduled", False), "error_summary": j.error_summary, "created_at": j.created_at, "completed_at": j.completed_at}  # fmt: skip
@@ -60,6 +66,7 @@ def view(j: ScanJob) -> dict[str, Any]:
 async def create(body: ReportIn, p: Allow("reports:write"), db: TenantDb, response: Response):
     if NEEDS[body.report_type] not in p.permissions:
         raise forbidden("Your role cannot read the data in this report.")
+    check_export(body.format, p)
     if body.incident_id and await db.get(Incident, body.incident_id) is None:
         raise not_found("Incident")
     await enforce(f"reports:{p.org_id}", 30, 3600, response)
@@ -90,6 +97,7 @@ async def schedules(p: Allow("reports:read"), db: TenantDb):
 async def add_schedule(body: ScheduleIn, p: Allow("reports:write"), db: TenantDb):
     if NEEDS[body.report_type] not in p.permissions:
         raise forbidden("Your role cannot read the data in this report.")
+    check_export(body.format, p)
     row = ReportSchedule(id=uuid.uuid4(), organization_id=p.org_id, created_by=p.user_id, next_run_at=utcnow() + timedelta(days=7 if body.cadence == "weekly" else 30), **body.model_dump())  # fmt: skip
     db.add(row)
     await audit(db, "report.schedule.created", "report_schedule", row.id, **p.actor, details=body.model_dump())

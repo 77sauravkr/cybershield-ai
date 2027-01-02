@@ -109,3 +109,11 @@ describe("filters", () => {
     expect(await a11y(container)).toEqual([]);
   });
 });
+
+it("Escape closes only the dialog on top", () => {
+  const outer = vi.fn(), inner = vi.fn();
+  show(<Dialog title="Outer" onClose={outer}><Dialog title="Inner" onClose={inner}>x</Dialog></Dialog>);
+  fireEvent(screen.getByRole("dialog", { name: "Inner" }), new Event("cancel", { cancelable: true }));
+  expect(inner).toHaveBeenCalledOnce();
+  expect(outer).not.toHaveBeenCalled();
+});

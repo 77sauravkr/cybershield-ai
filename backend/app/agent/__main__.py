@@ -10,12 +10,14 @@ import logging
 import os
 import ssl
 import sys
+from collections.abc import Generator
 from types import SimpleNamespace
 from typing import Any
 
 import httpcore
 import httpx
 
+from app.core.signature import signed_headers
 from app.core.ssrf_guard import SsrfBlocked, check_url
 from app.modules.api_guardian.checks import Target, run_checks
 
@@ -30,7 +32,20 @@ def settings() -> dict[str, Any]:
         raise SystemExit("Set CYBERSHIELD_URL, AGENT_KEY and AGENT_ALLOWED_NETWORKS.")
     if not url.startswith("https://") and env.get("AGENT_ALLOW_HTTP") != "true":
         raise SystemExit("CYBERSHIELD_URL must use https.")
-    return {"url": url, "key": env["AGENT_KEY"], "networks": local, "cert": env.get("AGENT_CLIENT_CERT"), "cert_key": env.get("AGENT_CLIENT_KEY"), "ca": env.get("AGENT_CA_FILE")}  # fmt: skip
+    return {"url": url, "key": env["AGENT_KEY"], "networks": local, "cert": env.get("AGENT_CLIENT_CERT"), "cert_key": env.get("AGENT_CLIENT_KEY"), "ca": env.get("AGENT_CA_FILE"), "signing": env.get("AGENT_SIGNING_SECRET")}  # fmt: skip
+
+
+class Signed(httpx.Auth):
+    """Signs every attempt, when the scanner was registered with signed requests."""
+
+    requires_request_body = True
+
+    def __init__(self, secret: str):
+        self.secret = secret
+
+    def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
+        request.headers.update(signed_headers(self.secret, request.method, request.url.raw_path.decode("ascii"), request.content))  # fmt: skip
+        yield request
 
 
 def narrow(local: list[str], remote: list[str]) -> list[str]:
@@ -87,7 +102,7 @@ async def main(once: bool = False) -> None:
     if s["cert"]:
         context.load_cert_chain(s["cert"], s["cert_key"])
     wait = 5.0
-    async with httpx.AsyncClient(base_url=s["url"], headers={"X-Agent-Key": s["key"]}, verify=context, timeout=30) as client:  # fmt: skip
+    async with httpx.AsyncClient(base_url=s["url"], headers={"X-Agent-Key": s["key"]}, auth=Signed(s["signing"]) if s["signing"] else None, verify=context, timeout=30) as client:  # fmt: skip
         while True:
             try:
                 busy = await step(client, s["networks"])

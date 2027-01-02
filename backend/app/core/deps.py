@@ -1,25 +1,33 @@
 """Authentication, tenant context and permission guards for every route."""
 
+import base64
+import hmac
 import ipaddress
 import json
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import Depends, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.context import client_ip, log_org_id
+from app.core.audit import audit_now
+from app.core.client_cert import client_fingerprint
+from app.core.context import client_ip, log_org_id, utcnow
 from app.core.exceptions import ApiError, forbidden
+from app.core.rate_limit import hit
 from app.core.rbac import PRIVILEGED_ROLES
 from app.core.redis import get_redis
+from app.core.request_signing import HEADER, verify_signature
 from app.core.security import decode_jwt, sha256_hex
 from app.db.models import Integration, Organization, Permission, Role, RolePermission, User, UserRole
 from app.db.session import db_session
 
 POLICY_TTL = 5  # seconds: upper bound for a suspension, role change or key revocation to take effect
+STEP_UP_SECONDS = 15 * 60  # critical actions need a second step at most this old
 
 
 @dataclass
@@ -31,6 +39,7 @@ class Principal:
     roles: list[str] = field(default_factory=list)
     permissions: set[str] = field(default_factory=set)
     mfa: bool = False
+    mfa_at: int | None = None  # when the second step was last checked, in seconds since 1970
     key_id: uuid.UUID | None = None
     session_family: str | None = None
     org_settings: dict[str, Any] = field(default_factory=dict)
@@ -42,6 +51,10 @@ class Principal:
         return {"org_id": self.org_id, "actor_id": self.user_id, "actor_type": self.kind}
 
     @property
+    def mfa_time(self) -> datetime | None:
+        return datetime.fromtimestamp(self.mfa_at, UTC) if self.mfa_at else None
+
+    @property
     def rate_key(self) -> str:
         return str(self.user_id or self.key_id)
 
@@ -49,7 +62,7 @@ class Principal:
 async def invalidate_policy(org_id: Any = None, user_id: Any = None, key_hash: str | None = None) -> None:
     redis = get_redis()
     if key_hash:
-        await redis.delete(f"key_policy:{key_hash}")
+        await redis.delete(f"key_policy_2:{key_hash}")
     if org_id and user_id:
         await redis.delete(f"policy:{org_id}:{user_id}")
     elif org_id:
@@ -115,14 +128,35 @@ async def _from_jwt(token: str) -> Principal:
         raise ApiError(401, "SESSION_REVOKED", "This session was signed out. Sign in again.")
     return Principal(
         kind="user", org_id=uuid.UUID(org_id) if org_id else None, user_id=uuid.UUID(claims["sub"]), email=policy["email"],
-        roles=policy["roles"], permissions=set(policy["permissions"]), mfa=bool(claims.get("mfa")),
+        roles=policy["roles"], permissions=set(policy["permissions"]), mfa=bool(claims.get("mfa")), mfa_at=claims.get("last_mfa_at"),
         session_family=claims.get("fam"), org_settings=policy["settings"], is_platform_admin=policy["is_platform_admin"],
     )  # fmt: skip
 
 
-async def resolve_api_key(raw: str) -> Principal:
+async def _refuse_key(info: dict[str, Any], exc: ApiError) -> ApiError:
+    """Put a refused key on record: once a minute per reason and address, 20 a minute in all, so retries cannot flood the log."""
+    new = await get_redis().set(f"key_refused:{info['id']}:{exc.code}:{client_ip.get()}", "1", ex=60, nx=True)
+    if new and (await hit(f"key_refused:{info['id']}", 20, 60))[0]:
+        await audit_now("org.ingestion_key.refused", "ingestion_key", info["id"], org_id=uuid.UUID(info["org"]), actor_type="api_key", details={"reason": exc.code})  # fmt: skip
+    return exc
+
+
+async def check_key_limits(info: dict[str, Any], request: Request) -> None:
+    """Expiry, network, certificate and signature of an ingestion key, cheapest first."""
+    if info["expires_at"] and datetime.fromisoformat(info["expires_at"]) <= utcnow():
+        raise ApiError(401, "KEY_EXPIRED", "This API key has expired. Make a new one or extend it in Org Settings.")
+    if not ip_allowed(client_ip.get(), info["cidrs"]):
+        raise forbidden("This API key cannot be used from this network.", "IP_NOT_ALLOWED")
+    if info["cert"] and not hmac.compare_digest(info["cert"], client_fingerprint(request) or ""):
+        raise ApiError(401, "CLIENT_CERT_REQUIRED", "This API key works only with its registered certificate.")
+    # A signature that is sent is always checked, so a bank can test it before making it compulsory.
+    if info["signed"] or (info["secret"] and HEADER in request.headers):
+        await verify_signature(request, info["id"], base64.b64decode(info["secret"]), f"integrations:{info['id']}")
+
+
+async def resolve_api_key(raw: str, request: Request) -> Principal:
     digest = sha256_hex(raw)
-    cached = await get_redis().get(f"key_policy:{digest}")
+    cached = await get_redis().get(f"key_policy_2:{digest}")
     if cached:
         info = json.loads(cached)
     else:
@@ -136,10 +170,17 @@ async def resolve_api_key(raw: str) -> Principal:
                 "org": str(row.organization_id), "id": str(row.id), "scopes": row.config_json.get("scopes", []),
                 "status": organisation.status if organisation else None,
                 "settings": organisation.settings_json if organisation else {},
+                "cidrs": row.allowed_cidrs, "expires_at": row.expires_at.isoformat() if row.expires_at else None,
+                "cert": row.cert_fingerprint_sha256, "signed": row.require_signature,
+                "secret": base64.b64encode(row.encrypted_credentials or b"").decode(),  # still encrypted
             }  # fmt: skip
-        await get_redis().set(f"key_policy:{digest}", json.dumps(info), ex=POLICY_TTL)
+        await get_redis().set(f"key_policy_2:{digest}", json.dumps(info), ex=POLICY_TTL)
     if not info:
         raise ApiError(401, "INVALID_API_KEY", "The API key is not valid or was revoked.")
+    try:
+        await check_key_limits(info, request)
+    except ApiError as exc:
+        raise await _refuse_key(info, exc) from None
     if info["status"] not in ("active", "sandbox"):
         raise forbidden("This organisation is suspended.", "ORG_SUSPENDED")
     return Principal(
@@ -154,7 +195,7 @@ async def current_principal(request: Request) -> Principal:
     if header.lower().startswith("bearer "):
         principal = await _from_jwt(header[7:].strip())
     elif api_key:
-        principal = await resolve_api_key(api_key)
+        principal = await resolve_api_key(api_key, request)
     else:
         raise ApiError(401, "UNAUTHENTICATED", "Sign in to continue.")
     log_org_id.set(str(principal.org_id or ""))
@@ -179,6 +220,7 @@ def ip_allowed(ip: str | None, allowlist: list[str]) -> bool:
     if not ip:
         return False
     address = ipaddress.ip_address(ip)
+    address = getattr(address, "ipv4_mapped", None) or address  # ::ffff:203.0.113.7 is 203.0.113.7
     return any(address in ipaddress.ip_network(cidr, strict=False) for cidr in allowlist)
 
 
@@ -186,6 +228,12 @@ def check_mfa(principal: Principal) -> None:
     needs = PRIVILEGED_ROLES & set(principal.roles) or principal.org_settings.get("mfa_required_all")
     if principal.kind == "user" and needs and not principal.mfa:
         raise forbidden("Set up two-step verification to continue.", "MFA_ENROLLMENT_REQUIRED")
+
+
+def check_fresh_mfa(principal: Principal) -> None:
+    """For actions that do lasting harm in the wrong hands: a stolen open session is not enough."""
+    if principal.kind != "user" or principal.mfa_at is None or utcnow().timestamp() - principal.mfa_at > STEP_UP_SECONDS:
+        raise forbidden("Confirm it is you to continue.", "STEP_UP_REQUIRED")
 
 
 def require_permission(*codes: str) -> Callable[..., Awaitable[Principal]]:

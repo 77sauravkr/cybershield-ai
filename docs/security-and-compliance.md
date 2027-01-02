@@ -7,6 +7,9 @@
 | One customer sees another's data | Every tenant table has forced row-level security in PostgreSQL. The application's login cannot bypass it. The organisation comes only from the signed token | `test_tenancy.py` tries every tenant table and address; `scripts/check_migrations.py` blocks a merge that adds a table without it |
 | Stolen password | Argon2id, lockout after 5 failures, breached-password list, authenticator codes or passkeys. Required for privileged roles | `test_auth.py` |
 | Stolen session | 15-minute access token in memory; refresh token works once, and a second use ends the whole session family | `test_auth.py` |
+| Someone uses an unlocked computer or a stolen session for lasting harm | Approving containment, making or changing keys, sign-in settings, model promotion and raw data exports need a second step from the last 15 minutes. A token refresh does not renew it | `test_hardening.py` |
+| Stolen ingestion key | End date, network list, optional client certificate and signed requests with replay protection. Refused uses are in the audit log | `test_hardening.py` |
+| A master key leaks | Every stored secret names its key; `rewrap-secrets` moves them all to a new one without downtime | `test_hardening.py`, [runbook](runbooks/key-rotation.md) |
 | Too much power for one role | Every address checks a permission; an admin cannot make an owner; containment needs two people | Role matrix in `test_tenancy.py` |
 | Our scanner used against someone | Proof of domain ownership, written confirmation, private and cloud-metadata addresses blocked, DNS answer pinned, 10 requests a second at most | `test_core.py`, `test_engines.py` with a deliberately weak API |
 | Card numbers or passwords reach us | Refused at the edge with `422`, and scrubbed from logs twice | `test_engines.py`, `test_core.py` |

@@ -24,6 +24,12 @@ Choices made while building, where the blueprint left a question open or contrad
 | 18 | Evidence files are locked: 180 days, and in production not even an administrator can delete them | CERT-In asks for 180 days of logs. Check this with counsel, because it also delays erasure | Setting, before the first upload |
 | 19 | Docker Compose keeps files in a volume; MinIO is optional | MinIO no longer offers free images, so a fresh clone could not start. `docker-compose.minio.yml` adds it with your own `MINIO_IMAGE`. AWS uses S3 | Setting |
 | 20 | mypy runs with some checks switched off (see `backend/pyproject.toml`) | Full strict mode would need type stubs that some libraries lack. Tighten over time | Small steps |
+| 21 | Critical actions need a second step from the last 15 minutes. Backup codes count | A stolen session must not be enough. Refusing backup codes would lock out a person who lost their phone, because privileged roles cannot switch two-step sign-in off. Each code works once and its use is in the audit log | Setting in code |
+| 22 | CSV and JSON reports and the audit export need it; PDF reports do not | The first two carry raw rows. A PDF is a summary, and analysts make them all day | Small |
+| 23 | Signed requests use their own secret, not the API key | We keep only a hash of the key, which cannot check a signature | Large |
+| 24 | Signatures, network lists and certificates are optional for each key; an end date is not | Running customer feeds must not stop. Keys from before this release have no end date and are marked | Small |
+| 25 | If Redis is down, signed requests are refused with 503 | Without it a replay cannot be noticed. The sender retries and nothing is lost | Small |
+| 26 | The owner login may read and update encrypted rows of every tenant | Key rotation must reach all of them. That login already owns the tables; the running application sees no more than before | Medium |
 
 Tables beyond the blueprint's 26: user_tokens, audit_chain_heads, suppression_rules, report_schedules, kev_catalog, vuln_advisories, threat_indicators,
 feed_status, demo_inquiries, sso_connections, webauthn_credentials, soar_actions, scan_agents.

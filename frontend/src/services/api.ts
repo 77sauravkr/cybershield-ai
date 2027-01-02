@@ -26,10 +26,14 @@ export interface SessionTokens {
 let token: string | null = null;
 let onSignedOut: () => void = () => {};
 let refreshing: Promise<boolean> | null = null;
+let askToConfirm: (() => Promise<boolean>) | null = null;
+let confirming: Promise<boolean> | null = null;
 
 export const setToken = (value: string | null | undefined) => { token = value ?? null; };
 export const hasToken = () => token !== null;
 export const whenSignedOut = (fn: () => void) => { onSignedOut = fn; };
+/** `fn` asks the person for a fresh second step, and says whether it worked. */
+export const whenStepUpNeeded = (fn: (() => Promise<boolean>) | null) => { askToConfirm = fn; };
 export const csrf = () => document.cookie.split("; ").find((c) => c.startsWith("cs_csrf="))?.slice(8) ?? "";
 
 async function send(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
@@ -75,6 +79,15 @@ export function refreshSession(): Promise<boolean> {
 
 const NO_RETRY = ["/auth/login", "/auth/refresh", "/auth/logout", "/auth/register", "/auth/passkeys/login", "/auth/password-reset"];
 
+/** Critical actions need a recent second step. Ask once, then send the same request again. */
+async function confirmed(reply: Response, again: () => Promise<Response>): Promise<Response> {
+  if (reply.status !== 403 || !askToConfirm) return reply;
+  const body = await reply.clone().json().catch(() => null);
+  if (body?.error?.code !== "STEP_UP_REQUIRED") return reply;
+  confirming ??= askToConfirm().finally(() => { confirming = null; });
+  return (await confirming) ? again() : reply;
+}
+
 export async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Reply<T>> {
   const used = token;
   let reply = await send(method, path, body, signal);
@@ -85,7 +98,7 @@ export async function request<T>(method: string, path: string, body?: unknown, s
       onSignedOut();
     }
   }
-  return read<T>(reply);
+  return read<T>(await confirmed(reply, () => send(method, path, body, signal)));
 }
 
 export const get = <T,>(path: string, signal?: AbortSignal) => request<T>("GET", path, undefined, signal).then((r) => r.data);
@@ -103,7 +116,7 @@ export function query(params: Record<string, string | number | boolean | null | 
 
 /** Files need the Authorization header, so they are fetched and then handed to the browser. */
 export async function download(path: string, name: string): Promise<void> {
-  const reply = await send("GET", path);
+  const reply = await confirmed(await send("GET", path), () => send("GET", path));
   if (!reply.ok) await read(reply);
   const url = URL.createObjectURL(await reply.blob());
   const link = Object.assign(document.createElement("a"), { href: url, download: name });
