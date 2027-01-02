@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --frozen
@@ -42,7 +42,7 @@ jobs:
         options: --health-cmd "redis-cli ping" --health-interval 3s --health-retries 20
     env: { PGHOST: localhost, PGUSER: postgres, PGPASSWORD: CHANGE_ME_LOCAL }
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-noto-core
@@ -66,7 +66,7 @@ jobs:
           docker run -d -p 127.0.0.1:19200:9200 -e discovery.type=single-node -e DISABLE_SECURITY_PLUGIN=true -e OPENSEARCH_JAVA_OPTS="-Xms512m -Xmx512m" opensearchproject/opensearch:2.19.3
           curl -fs --retry 60 --retry-delay 2 --retry-all-errors -o /dev/null http://127.0.0.1:19200
           KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:19092 OPENSEARCH_TEST_URL=http://127.0.0.1:19200 uv run pytest -q tests/test_services.py
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: backend-coverage, path: backend/coverage.xml }
 
@@ -75,7 +75,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --frozen
@@ -85,7 +85,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - run: |
           docker build -t cybershield-backend .
@@ -107,7 +107,7 @@ jobs:
     defaults: { run: { working-directory: infra/terraform } }
     container: { image: "hashicorp/terraform:1.17.3", options: "--entrypoint /bin/sh" }
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - run: terraform fmt -check -recursive
       - run: cd modules/platform && terraform init -input=false && terraform test

@@ -23,9 +23,9 @@ jobs:
     timeout-minutes: 45
     permissions: { contents: read, id-token: write }
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with: { role-to-assume: "${{ vars.DEPLOY_ROLE_ARN }}", aws-region: "${{ env.AWS_REGION }}" }
       - uses: sigstore/cosign-installer@v4
       - name: Build
@@ -48,7 +48,7 @@ jobs:
             cosign sign --yes "$ref"
             cosign attest --yes --type cyclonedx --predicate "$image.cdx.json" "$ref"
           done
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with: { name: sbom, path: "*.cdx.json" }
 
   staging:
@@ -58,10 +58,10 @@ jobs:
     timeout-minutes: 90
     permissions: { contents: read, id-token: write }
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with: { role-to-assume: "${{ vars.DEPLOY_ROLE_ARN }}", aws-region: "${{ env.AWS_REGION }}" }
       - name: Migrate and deploy
         run: uv run --no-project --with boto3 python scripts/deploy_ecs.py cybershield-staging "$TAG"
@@ -86,7 +86,7 @@ jobs:
         run: |
           printf '%s' "$DEMO_JSON" > /tmp/demo.json
           uv sync --frozen && DEMO_FILE=/tmp/demo.json LOAD_EPS=100 uv run locust -f tests/load/locustfile.py --headless -u 25 -r 5 -t 2m --host "${{ vars.APP_URL }}"
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: staging-reports, path: "zap/\nfrontend/test-results/" }
 
@@ -97,11 +97,11 @@ jobs:
     timeout-minutes: 90
     permissions: { contents: read, id-token: write }
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - uses: sigstore/cosign-installer@v4
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with: { role-to-assume: "${{ vars.DEPLOY_ROLE_ARN }}", aws-region: "${{ env.AWS_REGION }}" }
       - name: Copy the tested images across and check their signatures
         env: { FROM: "${{ vars.STAGING_ECR_REGISTRY }}", TO: "${{ vars.ECR_REGISTRY }}" }
